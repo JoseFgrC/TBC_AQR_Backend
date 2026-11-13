@@ -14,6 +14,9 @@ export const parseTrustProxy = value => {
 export const env = {
 	nodeEnv: process.env.NODE_ENV || 'development',
 	port: Number(process.env.PORT || 3000),
+	// Interfaz donde escucha. Detrás de Nginx en el mismo servidor: HOST=127.0.0.1 (el puerto no queda
+	// expuesto aunque se abra en el firewall). Vacío = todas las interfaces (comportamiento anterior).
+	host: process.env.HOST || undefined,
 	apiPrefix: process.env.API_PREFIX || '/api',
 	// URL con la que el navegador llega a este servidor; se usa para las fotos guardadas en disco.
 	publicUrl: (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, ''),

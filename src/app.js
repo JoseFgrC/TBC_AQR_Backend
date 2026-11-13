@@ -13,7 +13,24 @@ import padresRoutes from './modules/padres/padres.routes.js';
 import credencialesRoutes from './modules/credenciales/credenciales.routes.js';
 import horariosRoutes from './modules/horarios/horarios.routes.js';
 import { UPLOADS_DIR } from './modules/alumnos/fotos.service.js';
-import { success } from './utils/responses.js';
+import { hoy } from './modules/horarios/horarios.service.js';
+import { db } from './config/db.js';
+import { failure, success } from './utils/responses.js';
+
+// Health check: responde 200 solo si MySQL contesta y su fecha (CURDATE) coincide con la de Node.
+// Si no coinciden, MySQL y Node están en zonas horarias distintas y las asistencias se guardarían
+// en el día equivocado (AUDITORIA.md, A2).
+const health = async (_req, res) => {
+	let fechaBd;
+	try {
+		const [[row]] = await db.query('SELECT CURDATE() AS fecha');
+		fechaBd = row.fecha;
+	} catch {
+		return failure(res, 'Base de datos no disponible', 503);
+	}
+	if (fechaBd !== hoy()) return failure(res, 'La fecha de MySQL y la del servidor no coinciden (zona horaria)', 503);
+	return success(res, { status: 'ok', bd: 'ok', fecha: fechaBd }, 'API disponible');
+};
 
 const app = express();
 // Solo se lee X-Forwarded-For si la conexión viene de un proxy de confianza (TRUST_PROXY).
@@ -25,7 +42,9 @@ app.use(morgan('dev'));
 // Fotos guardadas en disco (cuando no hay Cloudinary); se permiten desde el frontend en otro origen.
 app.use('/uploads', express.static(UPLOADS_DIR, { setHeaders: res => res.set('Cross-Origin-Resource-Policy', 'cross-origin') }));
 app.use(apiLimiter);
-app.get('/health', (_req, res) => success(res, { status: 'ok' }, 'API disponible'));
+app.get('/health', health);
+// La misma comprobación bajo /api, que es lo único que Nginx reenvía al backend.
+app.get(`${env.apiPrefix}/health`, health);
 app.use(`${env.apiPrefix}/auth`, authRoutes);
 // Alumnos, tutores, credenciales y la mayoría de horarios: solo la directora.
 // El personal de entrada ('escaner') solo escanea y consulta el horario del día.
