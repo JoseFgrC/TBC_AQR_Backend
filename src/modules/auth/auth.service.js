@@ -8,6 +8,11 @@ import RecuperacionService from './recuperacion.service.js';
 
 export const ROLES = ['directora', 'escaner'];
 
+// Hash bcrypt de un texto aleatorio que nadie conoce, con el mismo costo (12) que hashPassword.
+// Si el correo no existe o la cuenta está desactivada, se compara contra este para que el login
+// tarde lo mismo y no revele qué correos están registrados (AUDITORIA.md, B3).
+export const DUMMY_PASSWORD_HASH = '$2b$12$HJB/bIXRUGes5W7iHsrL.eVKCN4ZjwvDwFDIaF2LZ8CViqA7DU1w.';
+
 const publicUser = row => ({ id: row.id, nombre: row.nombre, email: row.email, rol: row.rol });
 const signToken = user => jwt.sign(publicUser(user), env.jwtSecret, { expiresIn: env.jwtExpiresIn, issuer: 'asistencia-escolar' });
 
@@ -24,7 +29,9 @@ export default class AuthService {
   static async login({ email, password }) {
     const [result] = await db.query('CALL sp_obtener_admin_por_email(?)', [email]);
     const user = result[0][0];
-    if (!user || !user.activo || !(await bcrypt.compare(password, user.password_hash))) throw new AppError('Credenciales inválidas', 401);
+    // bcrypt se ejecuta SIEMPRE, exista o no la cuenta (mismo tiempo de respuesta).
+    const matches = await bcrypt.compare(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !user.activo || !matches) throw new AppError('Credenciales inválidas', 401);
     return { accessToken: signToken(user), user: publicUser(user) };
   }
 
