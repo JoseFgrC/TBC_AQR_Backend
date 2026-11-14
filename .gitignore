@@ -6,3 +6,6 @@ uploads/
 postman/
 ENDPOINTS_POSTMAN.txt
 AUDITORIA.md
+
+# PDFs y CSV de muestra con datos falsos (scripts/muestras-*.js)
+muestras/
