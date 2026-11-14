@@ -1,9 +1,35 @@
 import rateLimit from 'express-rate-limit';
 
-export const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
-// Cambios de contraseña: mismo límite que el login, pero con su propio contador.
-export const passwordLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
-export const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
+const MINUTE = 60 * 1000;
+const tooMany = message => ({ success: false, message });
+const base = { standardHeaders: true, legacyHeaders: false };
+
+// Los celulares del escáner y la PC de la directora suelen salir a internet con la misma IP de la
+// escuela (NAT). Por eso los límites de las rutas con sesión cuentan por CUENTA, no por IP, y el
+// límite por IP es solo una red gruesa contra inundaciones (AUDITORIA.md, M4).
+
+// Todas las peticiones, por IP. Holgado para toda una escuela detrás de una sola IP.
+export const apiLimiter = rateLimit({ ...base, windowMs: MINUTE, limit: 600, message: tooMany('Demasiadas peticiones desde esta red. Espera un momento.') });
+
+// Login, por IP: 10 intentos FALLIDOS cada 15 min; los correctos no cuentan, así el personal que
+// entra bien no le gasta intentos a nadie.
+export const authLimiter = rateLimit({
+	...base, windowMs: 15 * MINUTE, limit: 10, skipSuccessfulRequests: true,
+	message: tooMany('Demasiados intentos fallidos. Espera unos minutos y vuelve a probar.'),
+});
+
+// Clave por cuenta: van DESPUÉS de authenticate (req.user ya existe). Sin sesión no cuentan:
+// authenticate ya respondió 401.
+const byAccount = req => `cuenta:${req.user.id}`;
+const accountOptions = { ...base, keyGenerator: byAccount, skip: req => !req.user };
+
+// Rutas con sesión: 300 por minuto por cuenta (un escáner a ritmo de puerta hace ~30).
+export const accountLimiter = rateLimit({ ...accountOptions, windowMs: MINUTE, limit: 300, message: tooMany('Vas muy rápido. Espera un momento.') });
+// Cambiar contraseña, restablecer la de otra cuenta y vincular Telegram (piden la contraseña
+// actual): 10 cada 15 min por cuenta.
+export const passwordLimiter = rateLimit({ ...accountOptions, windowMs: 15 * MINUTE, limit: 10, message: tooMany('Hiciste varios intentos seguidos. Espera unos minutos y vuelve a probar.') });
+// Alta de cuentas del personal (/auth/registro): su propio contador, 20 cada 15 min por cuenta.
+export const registerLimiter = rateLimit({ ...accountOptions, windowMs: 15 * MINUTE, limit: 20, message: tooMany('Creaste varias cuentas seguidas. Espera unos minutos.') });
 
 // Recuperación de contraseña: un contador por IP y otro por correo (el del correo frena a quien
 // cambia de IP para atacar una sola cuenta). Cada llamada crea contadores nuevos.

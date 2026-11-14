@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import { authenticate, requireRole } from './middlewares/auth.middlewares.js';
-import { apiLimiter } from './middlewares/rateLimiter.middlewares.js';
+import { accountLimiter, apiLimiter } from './middlewares/rateLimiter.middlewares.js';
 import { errorHandler, notFound } from './middlewares/error.middlewares.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import alumnosRoutes from './modules/alumnos/alumnos.routes.js';
@@ -48,11 +48,12 @@ app.get(`${env.apiPrefix}/health`, health);
 app.use(`${env.apiPrefix}/auth`, authRoutes);
 // Alumnos, tutores, credenciales y la mayoría de horarios: solo la directora.
 // El personal de entrada ('escaner') solo escanea y consulta el horario del día.
-app.use(`${env.apiPrefix}/alumnos`, authenticate, requireRole('directora'), alumnosRoutes);
-app.use(`${env.apiPrefix}/asistencias`, authenticate, asistenciasRoutes);
-app.use(`${env.apiPrefix}/padres`, authenticate, requireRole('directora'), padresRoutes);
-app.use(`${env.apiPrefix}/credenciales`, authenticate, requireRole('directora'), credencialesRoutes);
-app.use(`${env.apiPrefix}/horarios`, authenticate, horariosRoutes);
+// accountLimiter cuenta por cuenta (no por IP): los escáneres de la escuela comparten IP (M4).
+app.use(`${env.apiPrefix}/alumnos`, authenticate, accountLimiter, requireRole('directora'), alumnosRoutes);
+app.use(`${env.apiPrefix}/asistencias`, authenticate, accountLimiter, asistenciasRoutes);
+app.use(`${env.apiPrefix}/padres`, authenticate, accountLimiter, requireRole('directora'), padresRoutes);
+app.use(`${env.apiPrefix}/credenciales`, authenticate, accountLimiter, requireRole('directora'), credencialesRoutes);
+app.use(`${env.apiPrefix}/horarios`, authenticate, accountLimiter, horariosRoutes);
 app.use(notFound);
 app.use(errorHandler);
 export default app;

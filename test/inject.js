@@ -28,6 +28,8 @@ export const inject = (app, { method = 'GET', url = '/', headers = {}, body, rem
 			let json = null;
 			try { json = text ? JSON.parse(text) : null; } catch { /* no es JSON */ }
 			resolve({ status: this.statusCode, headers: this.getHeaders(), text, json });
+			// Como un servidor real: express-rate-limit (skipSuccessfulRequests) escucha 'finish'.
+			this.emit('finish');
 			return this;
 		};
 		app(req, res, error => (error ? reject(error) : resolve({ status: 404, text: '', json: null })));

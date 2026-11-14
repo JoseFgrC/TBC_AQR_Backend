@@ -68,8 +68,8 @@ pedir() {
 # Valor de una cabecera de la última respuesta; vacío (y sin error) si no vino.
 cabecera() { { grep -i "^$1:" "$TMP/cabeceras" 2>/dev/null || true; } | head -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
 
-# Peticiones a la API: el backend permite 120 por minuto por IP. Se espacian y, si aun así llega
-# un 429 de ese límite (ventana corta), se espera y se repite una vez.
+# Peticiones a la API: el backend permite 600 por minuto por IP y 300 por minuto por cuenta. Se
+# espacian y, si aun así llega un 429 de esa ventana de un minuto, se espera y se repite una vez.
 pedir_api() {
 	local espera
 	sleep 0.6
@@ -77,15 +77,16 @@ pedir_api() {
 	if [[ $CODIGO == 429 ]]; then
 		espera="$(cabecera RateLimit-Reset)"
 		if [[ $espera =~ ^[0-9]+$ ]] && (( espera <= 65 )); then
-			nota "(límite de 120/min alcanzado: espero ${espera}s y repito)"
+			nota "(límite por minuto alcanzado: espero ${espera}s y repito)"
 			sleep $((espera + 1))
 			pedir "$@"
 		fi
 	fi
 }
 
-# Las rutas de contraseña, registro y login tienen un límite de 10 cada 15 minutos ANTES de
-# revisar el token: un 429 ahí dice "no pasaste", pero no prueba la autenticación.
+# Límites largos (15 min): el login cuenta solo intentos FALLIDOS por IP; contraseña y registro
+# cuentan por cuenta DESPUÉS de revisar el token, así que sin token o con uno inválido siempre
+# responden 401. Un 429 en una ruta con sesión válida dice "límite de esa cuenta", no prueba el rol.
 es_429_largo() { [[ $CODIGO == 429 ]]; }
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -306,7 +307,7 @@ if [[ -n $TOKEN_ESC ]]; then
 	[[ $CODIGO == 400 ]] && ok "POST /api/asistencias/escanear con {} -> 400 (permitido; nada registrado)" || falla "POST /api/asistencias/escanear con {} -> $CODIGO (se esperaba 400)"
 	pedir_api PATCH "$BASE/api/auth/password" "$AUTH_ESC"
 	if [[ $CODIGO == 400 ]]; then ok "PATCH /api/auth/password con {} -> 400 (permitido; nada cambió)"
-	elif es_429_largo; then aviso "PATCH /api/auth/password -> 429 (límite de 10/15 min; repite más tarde)"
+	elif es_429_largo; then aviso "PATCH /api/auth/password -> 429 (límite de 10/15 min de esa cuenta; repite más tarde)"
 	else falla "PATCH /api/auth/password con {} -> $CODIGO (se esperaba 400)"; fi
 
 	for e in "${DIRECTORA[@]}"; do
@@ -346,15 +347,14 @@ nota "Escenarios: sin token, firmado con la clave por defecto del repo ('cambia-
 nota "alg=none, vencido y mal formado. Sobre el vencido: sin la clave real del servidor no se puede"
 nota "fabricar un token vencido con firma válida; ese caso exacto lo cubre test/autorizacion.test.js."
 ORDEN=(sin_token clave_por_defecto alg_none vencido mal_formado)
-# Escenario por fuera y ruta por dentro: si un límite de 10/15 min se agota, se pierden los últimos
-# escenarios (los menos importantes), no rutas enteras.
+# Sin sesión válida, ningún límite largo interviene (van después del token): todo debe ser 401.
 for escenario in "${ORDEN[@]}"; do
 	AUTH=''
 	[[ $escenario != sin_token ]] && AUTH="$(archivo_auth "$escenario" "${TOKENS[$escenario]}")"
 	for e in "${SESION[@]}" "${DIRECTORA[@]}"; do
 		pedir_api "${e%% *}" "$BASE${e#* }" "$AUTH"
 		if [[ $CODIGO == 401 ]]; then ok "[$escenario] $e -> 401"
-		elif es_429_largo; then aviso "[$escenario] $e -> 429 (límite de 10/15 min antes de revisar el token)"
+		elif [[ $CODIGO == 429 ]]; then falla "[$escenario] $e -> 429 (sin sesión válida debería ser 401: los límites largos van después del token)"
 		else falla "[$escenario] $e -> $CODIGO (se esperaba 401)"; fi
 	done
 done
@@ -407,9 +407,10 @@ if [[ ${HACER_429:-s} =~ ^[sS]?$ ]]; then
 		login "verificacion-429@ejemplo.invalid" "contraseña-incorrecta-$intento"
 		if [[ $CODIGO == 429 ]]; then VISTO=$intento; break; fi
 	done
-	if (( VISTO > 0 )); then ok "Login con contraseña incorrecta -> 429 en el intento $VISTO (incluye los logins previos de esta prueba)"
+	if (( VISTO > 0 )); then ok "Login con contraseña incorrecta -> 429 en el intento $VISTO (solo cuentan los fallidos; incluye los fallidos previos de esta prueba)"
 	else falla "12 logins fallidos seguidos y nunca respondió 429"; fi
-	nota "El login desde tu IP queda bloqueado ~15 minutos."
+	nota "Los logins FALLIDOS desde tu IP quedan bloqueados ~15 minutos (uno correcto también, mientras dure)."
+	nota "Antes no se descontaban los logins correctos; ahora sí: el personal que entra bien no gasta intentos."
 else
 	aviso "Prueba de 429 omitida a petición"
 fi
