@@ -29,6 +29,16 @@ const formatFechaHora = fechaHora => {
 	return { fecha: `${dia}/${mes}/${anio}`, hora: hora.slice(0, 5) };
 };
 
+// Errores de Telegram que no se arreglan reintentando: el usuario bloqueó el bot o borró el chat
+// (403), o el chat no existe (400 "chat not found"). Red caída, 429 y 5xx son temporales (M5).
+const PERMANENT_400 = /chat not found|user not found|PEER_ID_INVALID|chat_id is empty|bot can't initiate conversation|group chat was (deleted|upgraded)/i;
+export const isPermanentTelegramError = error => {
+	const status = Number(error?.response?.statusCode ?? error?.response?.body?.error_code);
+	const description = String(error?.response?.body?.description ?? error?.message ?? '');
+	if (status === 403) return true;
+	return status === 400 && PERMANENT_400.test(description);
+};
+
 export default class TelegramService {
 	static get enabled() {
 		return Boolean(bot);
@@ -67,19 +77,26 @@ export default class TelegramService {
 	}
 
 	// Aviso de que el alumno no ha registrado su entrada cuando ya pasó la tolerancia.
+	// Devuelve { ok, permanent } (ver deliver) para que el scheduler decida si reintenta.
 	static async notifyAbsence(chatId, alumnoNombre, { fecha, hora_entrada }) {
 		const [anio, mes, dia] = String(fecha).split('-');
-		return this.notify(chatId, `${alumnoNombre}\n⚠️ NO ha registrado su entrada hoy\n\n📅 ${dia}/${mes}/${anio}\n🕐 Entrada: ${hora_entrada} hrs\n🏫 ${env.schoolName}\n\nSi llega más tarde, te avisaremos aquí.`);
+		return this.deliver(chatId, `${alumnoNombre}\n⚠️ NO ha registrado su entrada hoy\n\n📅 ${dia}/${mes}/${anio}\n🕐 Entrada: ${hora_entrada} hrs\n🏫 ${env.schoolName}\n\nSi llega más tarde, te avisaremos aquí.`);
+	}
+
+	// Envía y nunca lanza: { ok: true } o { ok: false, permanent } (permanent: no tiene caso reintentar).
+	static async deliver(chatId, text) {
+		if (!bot || !chatId) return { ok: false, permanent: false };
+		try {
+			await bot.sendMessage(chatId, text);
+			return { ok: true, permanent: false };
+		} catch (error) {
+			const permanent = isPermanentTelegramError(error);
+			logger.error(`No se pudo enviar Telegram (${permanent ? 'permanente' : 'temporal'})`, error.message);
+			return { ok: false, permanent };
+		}
 	}
 
 	static async notify(chatId, text) {
-		if (!bot || !chatId) return false;
-		try {
-			await bot.sendMessage(chatId, text);
-			return true;
-		} catch (error) {
-			logger.error('No se pudo enviar Telegram', error.message);
-			return false;
-		}
+		return (await this.deliver(chatId, text)).ok;
 	}
 }

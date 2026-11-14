@@ -54,6 +54,13 @@ export default class PadresService {
 		await db.query('UPDATE padres SET telegram_chat_id = NULL, telegram_vinculado = FALSE WHERE id = ?', [id]);
 	}
 
+	// Telegram respondió que el chat ya no existe o bloqueó el bot (M5): se desvincula igual que desde
+	// el panel, para no volver a intentarlo. El padre puede vincularse otra vez con un enlace nuevo.
+	static async unlinkByChatId(telegramChatId) {
+		const [result] = await db.query('UPDATE padres SET telegram_chat_id = NULL, telegram_vinculado = FALSE WHERE telegram_chat_id = ?', [telegramChatId]);
+		return result.affectedRows;
+	}
+
 	// Genera un enlace de un solo uso t.me/<bot>?start=<codigo> para que el padre se vincule solo.
 	static async createTelegramLink(id) {
 		await this.findById(id);
