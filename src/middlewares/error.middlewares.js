@@ -19,6 +19,10 @@ const fromDatabase = error => {
 	if (error.code === 'ER_DUP_ENTRY') return new AppError('El registro ya existe (valor duplicado)', 409);
 	if (error.code === 'ER_NO_REFERENCED_ROW_2') return new AppError('Referencia inválida a otro registro', 400);
 	if (error.code === 'ER_ROW_IS_REFERENCED_2') return new AppError('El registro está en uso por otros datos', 409);
+	// Errores de express.json (body-parser).
+	if (error.type === 'entity.too.large') return new AppError('El cuerpo de la petición es demasiado grande', 413);
+	if (error.type === 'encoding.unsupported') return new AppError('No se aceptan cuerpos comprimidos', 415);
+	if (error.type === 'entity.parse.failed') return new AppError('El cuerpo no es JSON válido', 400);
 	if (error.name === 'MulterError') return new AppError(error.code === 'LIMIT_FILE_SIZE' ? 'La imagen supera 5 MB' : error.message, 400);
 	return error;
 };

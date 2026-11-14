@@ -41,7 +41,9 @@ const app = express();
 app.set('trust proxy', env.trustProxy);
 app.use(helmet());
 app.use(cors({ origin: env.corsOrigins, credentials: true }));
-app.use(express.json({ limit: '2mb' }));
+// Ningún endpoint necesita más de unos KB, y el frontend nunca manda cuerpos comprimidos: sin inflate
+// no se descomprime nada (cierra el DoS de body-parser con gzip; AUDITORIA.md, A4 y B6).
+app.use(express.json({ limit: '100kb', inflate: false }));
 app.use(morgan(requestLogFormat(env.nodeEnv)));
 // Fotos guardadas en disco (cuando no hay Cloudinary); se permiten desde el frontend en otro origen.
 app.use('/uploads', express.static(UPLOADS_DIR, { setHeaders: res => res.set('Cross-Origin-Resource-Policy', 'cross-origin') }));
