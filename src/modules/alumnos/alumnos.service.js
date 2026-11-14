@@ -7,13 +7,14 @@ import { savePhoto } from './fotos.service.js';
 
 export default class AlumnosService {
 	// `tutores` es opcional: un alumno mayor de edad o independiente se crea sin tutores.
-	static async create({ nombre, grado, foto_url, tutores = [] }) {
+	// La foto nunca viene en el cuerpo (aunque lo traiga se ignora): solo por POST /:id/foto (M1).
+	static async create({ nombre, grado, tutores = [] }) {
 		for (const tutor of tutores) await PadresService.findById(tutor.id_padre);
 		const token = createQrToken();
 		const connection = await db.getConnection();
 		try {
 			await connection.beginTransaction();
-			const [result] = await connection.query('CALL sp_crear_alumno(?, ?, ?, ?)', [nombre, grado || null, foto_url || null, token]);
+			const [result] = await connection.query('CALL sp_crear_alumno(?, ?, ?, ?)', [nombre, grado || null, null, token]);
 			const id = result[0][0].id_alumno;
 			for (const tutor of tutores) await connection.query('CALL sp_asignar_tutor(?, ?, ?)', [id, tutor.id_padre, tutor.parentesco || null]);
 			await connection.commit();
@@ -53,7 +54,8 @@ export default class AlumnosService {
 	static async update(id, data) {
 		const current = await this.findById(id);
 		// sp_actualizar_alumno sobrescribe nombre y grado, así que se completan con los valores actuales.
-		await db.query('CALL sp_actualizar_alumno(?, ?, ?, ?)', [id, data.nombre ?? current.nombre, 'grado' in data ? data.grado : current.grado, data.foto_url ?? null]);
+		// La foto va en NULL: el SP conserva la actual (COALESCE); solo cambia con POST /:id/foto (M1).
+		await db.query('CALL sp_actualizar_alumno(?, ?, ?, ?)', [id, data.nombre ?? current.nombre, 'grado' in data ? data.grado : current.grado, null]);
 		if (data.activo != null) await db.query('UPDATE alumnos SET activo = ? WHERE id = ?', [data.activo, id]);
 		return this.findById(id);
 	}

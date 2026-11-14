@@ -11,17 +11,16 @@ const tutoresField = (value, errors) => {
 	});
 };
 
+// Sin foto_url: la foto solo entra por POST /alumnos/:id/foto (AUDITORIA.md, M1).
 export const createAlumnoSchema = objectSchema({
 	nombre: stringField('nombre', { max: 150 }),
 	grado: stringField('grado', { required: false, max: 20 }),
-	foto_url: stringField('foto_url', { required: false, max: 500 }),
 	tutores: tutoresField,
 });
 
 export const updateAlumnoSchema = objectSchema({
 	nombre: stringField('nombre', { required: false, max: 150 }),
 	grado: stringField('grado', { required: false, max: 20 }),
-	foto_url: stringField('foto_url', { required: false, max: 500 }),
 	activo: booleanField('activo', { required: false }),
 });
 
