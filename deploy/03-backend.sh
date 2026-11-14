@@ -157,9 +157,8 @@ cat <<TXT
 
     Las cuentas del personal de entrada (rol escaner) se crean después desde el panel.
 
-    Pendiente de AUDITORIA.md que este script NO corrige (código):
-      A1 — el bot puede tumbar el proceso; en @BotFather pon /setjoingroups → Disable
-           mientras se corrige (PM2 lo reinicia, pero corta peticiones en curso).
+    Recomendado en @BotFather: /setjoingroups → Disable. El bot ya ignora /start fuera de
+    los chats privados, pero así nadie puede agregarlo a un grupo.
 
     Siguiente paso:  ~/TBC_AQR_Backend/deploy/04-frontend-nginx.sh $DOMINIO
 TXT

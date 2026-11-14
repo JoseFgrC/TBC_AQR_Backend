@@ -5,7 +5,7 @@ import { logger } from '../../utils/logger.js';
 
 const require = createRequire(import.meta.url);
 const TelegramBot = require('node-telegram-bot-api');
-const bot = env.telegram.botToken ? new TelegramBot(env.telegram.botToken, { polling: env.telegram.polling }) : null;
+let bot = env.telegram.botToken ? new TelegramBot(env.telegram.botToken, { polling: env.telegram.polling }) : null;
 bot?.on('polling_error', error => logger.error('Telegram polling', error.message));
 
 let botUsername;
@@ -40,14 +40,22 @@ export default class TelegramService {
 		return botUsername;
 	}
 
-	static async send(chatId, text) {
-		if (bot) await bot.sendMessage(chatId, text);
+	// Solo para pruebas: reemplaza el bot por uno simulado (o null).
+	static useBot(fakeBot) {
+		bot = fakeBot;
 	}
 
 	// Recibe /start [codigo]; el código llega cuando el padre abre t.me/<bot>?start=<codigo>.
-	// chatType: 'private', 'group', 'supergroup' o 'channel'.
+	// Solo en chats privados: en grupos y canales se ignora (sin responder), así nadie puede usar un
+	// grupo para hacer que el bot conteste en bucle. node-telegram-bot-api no maneja la promesa que
+	// devuelve el handler: cualquier error se atrapa aquí para que nunca tumbe el proceso (A1).
 	static onStart(handler) {
-		bot?.onText(/^\/start(?:\s+(\S+))?/, (message, match) => handler(String(message.chat.id), match[1], message.chat.type));
+		bot?.onText(/^\/start(?:\s+(\S+))?/, (message, match) => {
+			if (message?.chat?.type !== 'private') return;
+			Promise.resolve()
+				.then(() => handler(String(message.chat.id), match[1]))
+				.catch(error => logger.error('Telegram /start', error?.code ?? error?.message ?? String(error)));
+		});
 	}
 
 	// Avisa a un tutor; sp_registrar_asistencia ya filtra a los que tienen Telegram vinculado y avisos activos.

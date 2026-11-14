@@ -30,8 +30,7 @@ si algo falla y **se pueden ejecutar varias veces** sin romper nada.
 1. **Sube estos cambios a la rama que vas a clonar en la VM.** Hoy están en `JoseFgr-dev`. Fusiónala
    en `main` y haz push, o clona en la VM con `-b JoseFgr-dev`.
 2. **Revisa los pendientes de código de `AUDITORIA.md`.** Estos scripts no corrigen el código.
-   Antes de dar acceso a usuarios reales conviene corregir al menos **A1**: el bot puede tumbar el
-   proceso. Mientras tanto, ver el paso 3 (`/setjoingroups`).
+   La sección 10 dice qué quedó corregido en el código y qué sigue pendiente.
 3. `AUDITORIA.md` **no debe subirse** al repositorio público.
 
 ## 1. Consola de Oracle Cloud (a mano)
@@ -75,7 +74,7 @@ En Telegram, con **@BotFather**:
 2. `/newbot` → nombre de producción (el que verán los padres). Ese token **solo** se escribe cuando
    `03-backend.sh` lo pida en la VM.
 3. En **los dos** bots: `/setjoingroups` → **Disable**. Así nadie puede meter el bot a un grupo:
-   los códigos de recuperación y los avisos son privados, y esto reduce el riesgo de A1.
+   los códigos de recuperación y los avisos son privados (el backend, además, ignora `/start` fuera de los chats privados).
 4. Si un token se filtra: `/revoke` en @BotFather, y luego pon el nuevo en el `.env` y haz
    `pm2 reload aqr-api --update-env`.
 
@@ -214,7 +213,6 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
 
 Corrigen la configuración del servidor, no el código. Siguen pendientes de `AUDITORIA.md`:
 
-- **A1:** el bot puede tumbar el proceso (mitigado con `/setjoingroups` → Disable).
 - **A4:** `npm audit fix` en el backend.
 - **M1 a M6:** `foto_url` libre, fotos públicas o con EXIF, tipo de imagen, límites por NAT, reintentos de avisos y el escaneo que espera a Telegram.
 - Los hallazgos Baja.
