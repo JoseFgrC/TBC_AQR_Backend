@@ -5,7 +5,7 @@
 #   Ejemplo:                       ~/TBC_AQR_Backend/deploy/03-backend.sh tbc-aqr.duckdns.org
 #
 # Qué hace:
-#   1. npm ci --omit=dev y comprueba que bcrypt carga y funciona en ARM.
+#   1. npm ci --omit=dev y comprueba que bcrypt y sharp cargan y funcionan en ARM.
 #   2. Completa el .env con las mismas variables que .env.example: NODE_ENV, PORT, HOST=127.0.0.1,
 #      API_PREFIX, TRUST_PROXY=loopback, PUBLIC_URL y ALLOWED_ORIGINS con https://<dominio>,
 #      JWT_SECRET (openssl rand -base64 48) y, si faltan, DB_POOL_SIZE, JWT_EXPIRES_IN y
@@ -36,6 +36,13 @@ info "Comprobando bcrypt (módulo nativo) en $(uname -m) ..."
 		.then(ok => { if (!ok) process.exit(1); console.log('    bcrypt OK en ' + process.platform + '-' + process.arch); })
 		.catch(error => { console.error(error); process.exit(1); });
 ") || fallar "bcrypt no funciona en esta máquina. Prueba:  cd $BACKEND_DIR && npm rebuild bcrypt --build-from-source"
+info "Comprobando sharp (recodifica las fotos) en $(uname -m) ..."
+(cd "$BACKEND_DIR" && node -e "
+	const sharp = require('sharp');
+	sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).jpeg().toBuffer()
+		.then(() => console.log('    sharp ' + sharp.versions.sharp + ' OK en ' + process.platform + '-' + process.arch))
+		.catch(error => { console.error(error); process.exit(1); });
+") || fallar "sharp no funciona en esta máquina. Prueba:  cd $BACKEND_DIR && npm install --os=linux --cpu=arm64 sharp"
 ok "Dependencias instaladas."
 
 # ---------------------------------------------------------------------------

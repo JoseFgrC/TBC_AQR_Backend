@@ -209,18 +209,48 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
 | `npm run build` falla en ARM por `@rollup/rollup-linux-arm64-gnu` | `cd ~/TBC_AQR_Frontend && rm -rf node_modules && npm install` y repite |
 | No llegan avisos de Telegram | `pm2 logs aqr-api` (busca "Telegram"); que el padre haya tocado *Iniciar* en el bot |
 
-## 10. Qué NO hacen estos scripts
+## 10. Estado de `AUDITORIA.md`
 
-Corrigen la configuración del servidor, no el código. Siguen pendientes de `AUDITORIA.md`:
+**Corregido en el código** (con pruebas automáticas en `test/`):
+- **C1:** el servidor no arranca sin un `JWT_SECRET` propio (32+ caracteres), sin importar `NODE_ENV`.
+- **A1:** ningún error de Telegram termina el proceso; el bot ignora `/start` fuera de chats privados.
+- **A2:** cada conexión a MySQL fija `time_zone='-06:00'`; `/api/health` compara la fecha de Node con `CURDATE()`.
+- **A4:** `npm audit fix` (queda lo de `node-telegram-bot-api`, no alcanzable; ver B20).
+- **M1 a M8:** `foto_url` fuera de los esquemas, fotos recodificadas con `sharp` (sin EXIF/GPS, nombre aleatorio), límites por cuenta, el escaneo no espera a Telegram, reintentos limitados, `npm test` y `.env.example`.
+- **B1, B3, B4, B5, B6, B10, B18** y en el frontend **B23/B24** (Workbox en modo producción, Node 22).
 
-- **A4:** `npm audit fix` en el backend.
-- **M1 a M6:** `foto_url` libre, fotos públicas o con EXIF, tipo de imagen, límites por NAT, reintentos de avisos y el escaneo que espera a Telegram.
-- Los hallazgos Baja.
+**Cubierto por estos scripts (configuración):** A3 (`client_max_body_size 6m`), M9 (`aqr_app` con
+permisos mínimos), B7 y B8 (`/api/health` por Nginx y el puerto 3000 solo en 127.0.0.1) y los
+respaldos con `--routines`.
 
-**Ya cubierto aquí:**
-- **C1:** `NODE_ENV=production` y un `JWT_SECRET` propio.
-- **A2:** zona horaria verificada y `/api/health` que compara fechas.
-- **A3:** `client_max_body_size 6m`.
-- **M8 y M9:** `.env` completo y `aqr_app` con permisos mínimos.
-- **B7 y B8:** health check en `/api/health` (llega por Nginx y revisa la BD) y el puerto 3000 escucha solo en 127.0.0.1.
-- Respaldos con `--routines`.
+**Pendiente** (ninguno bloquea el despliegue): las fotos en `/uploads` siguen sin pedir sesión
+(ahora con nombres aleatorios), B2, B9, B11 a B17, B19 a B22 y la migración fuera de
+`node-telegram-bot-api` (B20).
+
+## 11. Antes del primer día de clases
+
+Pruebas en la escuela, con la red y los celulares reales (no desde tu casa):
+
+1. **Escaneo real con el celular.** En el celular de la entrada, conectado al wifi de la escuela,
+   abre `https://<dominio>`, inicia sesión con una cuenta de personal de entrada y escanea una
+   credencial **impresa** de un alumno de prueba.
+   - [ ] La cámara abre y lee el QR a la primera.
+   - [ ] La hoja de resultado dice "Entró a tiempo" (o "retardo") y "Avisando a N tutores".
+   - [ ] En el panel de la directora, *Asistencias › Historial*, aparece la entrada con la hora correcta.
+   - [ ] Con dos celulares escaneando a la vez desde el mismo wifi no aparece "Vas muy rápido" (429).
+2. **Aviso de Telegram real.** Vincula como tutor del alumno de prueba un Telegram tuyo (enlace o QR
+   desde *Tutores*) y repite el escaneo con otro alumno de prueba o al día siguiente.
+   - [ ] El mensaje "ENTRÓ a la escuela" llega en segundos y con la hora correcta.
+   - [ ] Con un alumno de prueba que **no** escanees, después de la tolerancia llega
+         "NO ha registrado su entrada hoy" (una sola vez).
+   - [ ] `pm2 logs aqr-api --lines 50` no muestra errores de Telegram.
+3. **Salida después de las 18:00 en el mismo día.** Con un alumno de prueba que ya registró su
+   entrada, escanea su salida **después de las 18:00** (por ejemplo, a las 18:05).
+   - [ ] La hoja dice salida (no "entrada") y el historial la muestra con la **fecha de hoy**, no la de mañana.
+   - [ ] A esa misma hora, `curl -s https://<dominio>/api/health` muestra `"fecha"` con la fecha de hoy.
+   - [ ] En la VM: `sudo mysql -e "SELECT NOW(), CURDATE()"` coincide con `date`.
+4. **Panel.**
+   - [ ] Sube la foto de un alumno tomada con el celular (más de 1 MB): se guarda y se ve en su credencial.
+   - [ ] Descarga el PDF de un grupo con acentos o símbolos (por ejemplo "1°A") y se abre bien.
+
+Al terminar, borra los alumnos y tutores de prueba (o desactívalos) y desvincula tu Telegram.
