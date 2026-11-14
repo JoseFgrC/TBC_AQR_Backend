@@ -1,7 +1,4 @@
-import { logger } from './logger.js';
-
-// Texto para el log: el stack si es un Error (sin error.sql ni los valores de la consulta), o el valor.
-const describe = error => (error instanceof Error ? error.stack ?? `${error.name}: ${error.message}` : String(error));
+import { describeError as describe, logger } from './logger.js';
 
 // Red de seguridad del proceso (AUDITORIA.md, A1):
 // - unhandledRejection: se registra y el servidor sigue (desde Node 15 terminaría el proceso).

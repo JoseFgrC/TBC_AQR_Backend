@@ -1,4 +1,5 @@
 import { failure } from '../utils/responses.js';
+import { describeError, logger } from '../utils/logger.js';
 
 export class AppError extends Error {
 	// details: errores de validación (se ocultan en producción).
@@ -27,7 +28,8 @@ export const notFound = (_req, _res, next) => next(new AppError('Ruta no encontr
 export const errorHandler = (rawError, _req, res, _next) => {
 	const error = fromDatabase(rawError);
 	const status = error.statusCode || 500;
-	if (status >= 500) console.error(error);
+	// Sin error.sql ni valores de la consulta (B4).
+	if (status >= 500) logger.error(describeError(error));
 	return failure(res, status === 500 ? 'Error interno del servidor' : error.message, status,
 		process.env.NODE_ENV === 'production' ? undefined : error.details,
 		status === 500 ? undefined : error.data);

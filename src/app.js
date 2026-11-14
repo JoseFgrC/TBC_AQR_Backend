@@ -32,13 +32,17 @@ const health = async (_req, res) => {
 	return success(res, { status: 'ok', bd: 'ok', fecha: fechaBd }, 'API disponible');
 };
 
+// Producción: 'combined' (IP, fecha, método, ruta, estado, tamaño y navegador; sin colores en los
+// logs de PM2). Desarrollo: 'dev', corto y con colores (AUDITORIA.md, B5).
+export const requestLogFormat = nodeEnv => (nodeEnv === 'production' ? 'combined' : 'dev');
+
 const app = express();
 // Solo se lee X-Forwarded-For si la conexión viene de un proxy de confianza (TRUST_PROXY).
 app.set('trust proxy', env.trustProxy);
 app.use(helmet());
 app.use(cors({ origin: env.corsOrigins, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
-app.use(morgan('dev'));
+app.use(morgan(requestLogFormat(env.nodeEnv)));
 // Fotos guardadas en disco (cuando no hay Cloudinary); se permiten desde el frontend en otro origen.
 app.use('/uploads', express.static(UPLOADS_DIR, { setHeaders: res => res.set('Cross-Origin-Resource-Policy', 'cross-origin') }));
 app.use(apiLimiter);
