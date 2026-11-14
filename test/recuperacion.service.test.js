@@ -1,3 +1,4 @@
+import './setup.js';
 import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRecuperacionService, INVALID_CODE_MESSAGE, PASSWORD_CHANGED_TEXT } from '../src/modules/auth/recuperacion.service.js';

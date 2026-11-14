@@ -11,6 +11,22 @@ export const parseTrustProxy = value => {
 	return split(text);
 };
 
+// JWT_SECRET firma las sesiones: con uno público o débil cualquiera se haría pasar por la directora.
+// Se exige siempre, sin importar NODE_ENV, y no hay valor por defecto (AUDITORIA.md, C1).
+export const JWT_SECRET_MIN_LENGTH = 32;
+export const validateJwtSecret = value => {
+	const secret = typeof value === 'string' ? value.trim() : '';
+	const problem = !secret ? 'no está definido'
+		: secret.length < JWT_SECRET_MIN_LENGTH ? `tiene ${secret.length} caracteres (mínimo ${JWT_SECRET_MIN_LENGTH})`
+		: secret.toLowerCase().startsWith('cambia-') ? 'es el valor de ejemplo ("cambia-...")'
+		: null;
+	if (problem) {
+		throw new Error(`JWT_SECRET ${problem}. El servidor no arranca sin uno propio. `
+			+ 'Genéralo con:  openssl rand -base64 48  y ponlo en el .env como JWT_SECRET=<valor>');
+	}
+	return secret;
+};
+
 export const env = {
 	nodeEnv: process.env.NODE_ENV || 'development',
 	port: Number(process.env.PORT || 3000),
@@ -28,7 +44,7 @@ export const env = {
 		password: process.env.DB_PASSWORD || '',
 		database: process.env.DB_NAME || 'asistencia_escolar',
 	},
-	jwtSecret: process.env.JWT_SECRET || 'cambia-esta-clave-en-produccion',
+	jwtSecret: validateJwtSecret(process.env.JWT_SECRET),
 	jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
 	corsOrigins: split(process.env.ALLOWED_ORIGINS, 'http://localhost:5173'),
 	trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
@@ -43,7 +59,3 @@ export const env = {
 		polling: process.env.TELEGRAM_POLLING !== 'false',
 	},
 };
-
-if (env.nodeEnv === 'production' && env.jwtSecret.startsWith('cambia-')) {
-	throw new Error('JWT_SECRET debe configurarse en producción');
-}
