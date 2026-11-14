@@ -1,3 +1,6 @@
+// Primero: IPv4 antes que IPv6 y más tiempo por intento de conexión (ver red.js). Así aplica también a
+// los scripts y pruebas que cargan Telegram sin pasar por server.js.
+import '../../config/red.js';
 import { createRequire } from 'node:module';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middlewares/error.middlewares.js';
@@ -5,8 +8,46 @@ import { logger } from '../../utils/logger.js';
 
 const require = createRequire(import.meta.url);
 const TelegramBot = require('node-telegram-bot-api');
+// Texto de un error de Telegram para el log, con la causa real y sin datos sensibles.
+// "EFATAL: AggregateError" no dice nada: la causa está en error.cause (la petición que falló) y, si
+// fallaron IPv4 e IPv6, en un AggregateError con un error de red por intento (código, IP y puerto
+// de api.telegram.org). De la API se toma error_code y description. El token nunca sale: se tacha su
+// valor y cualquier "bot<id>:<secreto>" (las URLs de la API lo llevan). Sin datos de chats ni mensajes.
+const TOKEN_EN_URL = /bot\d+:[A-Za-z0-9_-]+/g;
+const MAX_CAUSAS = 5;
+
+const tacharToken = (texto, token) => {
+	let limpio = String(texto ?? '');
+	if (token) limpio = limpio.split(token).join('<token>');
+	return limpio.replace(TOKEN_EN_URL, 'bot<token>');
+};
+
+const detalleDeRed = error => {
+	const partes = [error.code, error.syscall, error.address && `${error.address}${error.port ? `:${error.port}` : ''}`].filter(Boolean);
+	return partes.length ? partes.join(' ') : error.name || 'Error';
+};
+
+export const describeTelegramError = (error, token = env.telegram.botToken) => {
+	if (!error || typeof error !== 'object') return tacharToken(error, token);
+	const partes = [tacharToken(error.message || error.code || error.name, token)];
+	const api = error.response?.body;
+	if (api && (api.error_code || api.description)) partes.push(`Telegram ${api.error_code ?? '?'}: ${tacharToken(api.description ?? '', token)}`);
+	const vistos = new Set([error]);
+	let causa = error.cause;
+	for (let i = 0; causa && typeof causa === 'object' && !vistos.has(causa) && i < MAX_CAUSAS; i++) {
+		vistos.add(causa);
+		if (Array.isArray(causa.errors) && causa.errors.length) {
+			partes.push(`${causa.name || 'AggregateError'} [${causa.errors.map(detalleDeRed).join(', ')}]`);
+		} else {
+			partes.push(detalleDeRed(causa));
+		}
+		causa = causa.cause;
+	}
+	return tacharToken(partes.join(' | causa: '), token);
+};
+
 let bot = env.telegram.botToken ? new TelegramBot(env.telegram.botToken, { polling: env.telegram.polling }) : null;
-bot?.on('polling_error', error => logger.error('Telegram polling', error.message));
+bot?.on('polling_error', error => logger.error('Telegram polling', describeTelegramError(error)));
 
 let botUsername;
 
@@ -96,7 +137,7 @@ export default class TelegramService {
 			return { ok: true, permanent: false };
 		} catch (error) {
 			const permanent = isPermanentTelegramError(error);
-			logger.error(`No se pudo enviar Telegram (${permanent ? 'permanente' : 'temporal'})`, error.message);
+			logger.error(`No se pudo enviar Telegram (${permanent ? 'permanente' : 'temporal'})`, describeTelegramError(error));
 			return { ok: false, permanent };
 		}
 	}
