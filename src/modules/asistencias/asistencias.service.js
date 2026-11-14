@@ -1,7 +1,7 @@
 import { db } from '../../config/db.js';
 import { AppError } from '../../middlewares/error.middlewares.js';
 import TelegramService from '../notificaciones/telegram.service.js';
-import { hoy } from '../horarios/horarios.service.js';
+import { resolveRange } from './reporte.service.js';
 import { logger } from '../../utils/logger.js';
 
 // Debe coincidir con v_minutos_minimos de sp_registrar_asistencia.
@@ -96,10 +96,7 @@ export default class AsistenciasService {
 
 	// Resumen por alumno; por defecto del día 1 del mes actual a hoy.
 	static async report({ desde, hasta, alumnoId }) {
-		const fin = hasta || hoy();
-		const inicio = desde || `${fin.slice(0, 8)}01`;
-		if (inicio > fin) throw new AppError('"desde" debe ser anterior o igual a "hasta"', 400);
-		if ((new Date(fin) - new Date(inicio)) / 86_400_000 > 366) throw new AppError('El rango máximo es de un año', 400);
+		const { desde: inicio, hasta: fin } = resolveRange({ desde, hasta });
 		const [result] = await db.query('CALL sp_reporte_asistencia(?, ?, ?)', [inicio, fin, alumnoId || null]);
 		return { desde: inicio, hasta: fin, alumnos: result[0] };
 	}

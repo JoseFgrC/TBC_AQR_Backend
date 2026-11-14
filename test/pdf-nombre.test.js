@@ -7,7 +7,7 @@ import { auth, createBd, nuevaIp } from './bd-simulada.js';
 // B1: el nombre del PDF por grupo no da 500 ni rompe la cabecera con acentos, guiones o comillas.
 const { db } = await import('../src/config/db.js');
 const { default: app } = await import('../src/app.js');
-const { contentDisposition } = await import('../src/modules/credenciales/credenciales.controller.js');
+const { contentDisposition } = await import('../src/utils/content-disposition.js');
 
 afterEach(() => mock.restoreAll());
 

@@ -55,6 +55,8 @@ const ACCESO = {
 	'POST /api/asistencias/escanear': 'sesion',
 	'GET /api/asistencias/historial': 'directora',
 	'GET /api/asistencias/reporte': 'directora',
+	'GET /api/asistencias/reporte/pdf': 'directora',
+	'GET /api/asistencias/reporte/csv': 'directora',
 
 	'GET /api/padres': 'directora',
 	'POST /api/padres': 'directora',
