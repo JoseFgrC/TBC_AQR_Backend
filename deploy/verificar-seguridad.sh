@@ -371,7 +371,7 @@ if [[ -n $TOKEN_DIR ]]; then
 	pedir_api POST "$BASE/api/alumnos/$X/foto" "$AUTH_DIR" -F "foto=@$TMP/disfrazado.png;type=image/png"
 	case $CODIGO in
 		400) ok "HTML disfrazado de image/png -> 400 (el servidor revisa el contenido)" ;;
-		404) aviso "HTML disfrazado de image/png pasó el filtro (404 solo porque el alumno no existe): AUDITORIA.md M3 sigue pendiente" ;;
+		404) falla "HTML disfrazado de image/png pasó el filtro (404 solo porque el alumno no existe): el servidor debería revisar el contenido (M3)" ;;
 		2*)  falla "HTML disfrazado de image/png -> $CODIGO (¡aceptado!)" ;;
 		*)   aviso "HTML disfrazado de image/png -> $CODIGO" ;;
 	esac

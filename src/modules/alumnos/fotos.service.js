@@ -1,34 +1,100 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { v2 as cloudinary } from 'cloudinary';
+import sharp from 'sharp';
 import { env } from '../../config/env.js';
+import { AppError } from '../../middlewares/error.middlewares.js';
 import { logger } from '../../utils/logger.js';
 
 // UPLOADS_DIR en el entorno solo lo usan las pruebas (carpeta temporal); en producción es ./uploads.
 export const UPLOADS_DIR = path.resolve(process.env.UPLOADS_DIR || 'uploads');
 const LOCAL_PREFIX = `${env.publicUrl}/uploads/`;
+const CLOUDINARY_FOLDER = 'tbc_aqr/alumnos';
 const useCloudinary = Boolean(env.cloudinary.cloudName && env.cloudinary.apiKey && env.cloudinary.apiSecret);
 if (useCloudinary) {
 	cloudinary.config({ cloud_name: env.cloudinary.cloudName, api_key: env.cloudinary.apiKey, api_secret: env.cloudinary.apiSecret });
 }
 
-const uploadToCloudinary = (alumnoId, buffer) => new Promise((resolve, reject) => {
+// Toda foto se recodifica a JPG de máximo 600x750 (AUDITORIA.md, M2 y M3):
+// - valida que de verdad sea una imagen JPG o PNG (no basta el Content-Type que manda el cliente);
+// - quita el EXIF (ubicación GPS del celular, modelo, fecha): sharp no copia metadatos al recodificar,
+//   y .rotate() aplica antes la orientación del EXIF para que la foto no quede de lado;
+// - reduce el peso (una foto de celular de 3-5 MB queda en decenas de KB).
+export const PHOTO_MAX_WIDTH = 600;
+export const PHOTO_MAX_HEIGHT = 750;
+const ALLOWED_FORMATS = new Set(['jpeg', 'png']);
+// Tope de píxeles al decodificar (≈ 50 MP): frena "bombas" de imagen pequeñas en bytes pero enormes.
+const MAX_INPUT_PIXELS = 50_000_000;
+const INVALID_IMAGE = 'El archivo no es una imagen JPG o PNG válida';
+
+export const processPhoto = async buffer => {
+	let format;
+	try {
+		({ format } = await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS }).metadata());
+	} catch {
+		throw new AppError(INVALID_IMAGE, 400);
+	}
+	if (!ALLOWED_FORMATS.has(format)) throw new AppError(INVALID_IMAGE, 400);
+	try {
+		return await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error' })
+			.rotate()
+			.resize(PHOTO_MAX_WIDTH, PHOTO_MAX_HEIGHT, { fit: 'inside', withoutEnlargement: true })
+			.flatten({ background: '#ffffff' })
+			.jpeg({ quality: 82, mozjpeg: true })
+			.toBuffer();
+	} catch {
+		throw new AppError(INVALID_IMAGE, 400);
+	}
+};
+
+// public_id aleatorio: las URLs de Cloudinary ya no se pueden enumerar (alumno-1, alumno-2...).
+const uploadToCloudinary = buffer => new Promise((resolve, reject) => {
 	cloudinary.uploader.upload_stream({
-		folder: 'tbc_aqr/alumnos',
-		public_id: `alumno-${alumnoId}`,
-		overwrite: true,
+		folder: CLOUDINARY_FOLDER,
+		public_id: crypto.randomUUID(),
+		overwrite: false,
 		format: 'jpg',
-		transformation: [{ width: 600, height: 750, crop: 'fill', gravity: 'face' }],
 	}, (error, result) => (error ? reject(error) : resolve(result.secure_url))).end(buffer);
 });
 
-// Guarda la foto y devuelve la URL pública. Sin Cloudinary configurado, la guarda en ./uploads.
-export const savePhoto = async (alumnoId, file) => {
-	if (useCloudinary) return uploadToCloudinary(alumnoId, file.buffer);
-	const name = `alumno-${alumnoId}-${Date.now()}.${file.mimetype === 'image/png' ? 'png' : 'jpg'}`;
+// Guarda una foto YA recodificada (processPhoto) y devuelve su URL pública. Sin Cloudinary, en
+// ./uploads/alumnos con un nombre aleatorio que no revela el alumno ni la fecha.
+export const savePhoto = async jpeg => {
+	if (useCloudinary) return uploadToCloudinary(jpeg);
+	const name = `${crypto.randomUUID()}.jpg`;
 	await fs.mkdir(path.join(UPLOADS_DIR, 'alumnos'), { recursive: true });
-	await fs.writeFile(path.join(UPLOADS_DIR, 'alumnos', name), file.buffer);
+	await fs.writeFile(path.join(UPLOADS_DIR, 'alumnos', name), jpeg, { flag: 'wx' });
 	return `${LOCAL_PREFIX}alumnos/${name}`;
+};
+
+// public_id de una URL de nuestra carpeta en Cloudinary, o null.
+// https://res.cloudinary.com/<cloud>/image/upload/v123/tbc_aqr/alumnos/<id>.jpg -> tbc_aqr/alumnos/<id>
+const cloudinaryPublicId = url => {
+	const match = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?:v\d+\/)?(tbc_aqr\/alumnos\/[^/.]+)\.[a-z]+$/i.exec(url);
+	return match?.[1] ?? null;
+};
+
+// Borra la foto anterior de un alumno (AUDITORIA.md, B18). Nunca lanza: si no se puede, queda
+// huérfana y se registra. Solo borra dentro de UPLOADS_DIR o de nuestra carpeta de Cloudinary.
+export const deletePhoto = async url => {
+	if (!url || typeof url !== 'string') return false;
+	try {
+		const local = localPhotoPath(url);
+		if (local) {
+			await fs.unlink(local);
+			return true;
+		}
+		const publicId = useCloudinary ? cloudinaryPublicId(url) : null;
+		if (publicId) {
+			await cloudinary.uploader.destroy(publicId);
+			return true;
+		}
+		return false;
+	} catch (error) {
+		if (error.code !== 'ENOENT') logger.warn('No se pudo borrar la foto anterior', error.code ?? error.name);
+		return false;
+	}
 };
 
 // Único origen remoto permitido para las fotos (Cloudinary). Cualquier otra URL se ignora: evita que

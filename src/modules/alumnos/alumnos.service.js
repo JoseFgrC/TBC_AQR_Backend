@@ -3,7 +3,7 @@ import { AppError } from '../../middlewares/error.middlewares.js';
 import { createQrToken } from '../../utils/qr-token.js';
 import QrService from '../credenciales/qr.service.js';
 import PadresService from '../padres/padres.service.js';
-import { savePhoto } from './fotos.service.js';
+import { deletePhoto, processPhoto, savePhoto } from './fotos.service.js';
 
 export default class AlumnosService {
 	// `tutores` es opcional: un alumno mayor de edad o independiente se crea sin tutores.
@@ -44,10 +44,20 @@ export default class AlumnosService {
 		return { ...result[0][0], tutores: result[1] };
 	}
 
+	// Primero se valida y recodifica la imagen (400 si no lo es), luego se busca al alumno (404).
+	// La foto anterior se borra solo cuando la nueva ya quedó guardada en la BD (B18).
 	static async updatePhoto(id, file) {
 		if (!file) throw new AppError('Envía una imagen JPG o PNG en el campo "foto" (form-data)', 400);
-		await this.findById(id);
-		await db.query('UPDATE alumnos SET foto_url = ? WHERE id = ?', [await savePhoto(id, file), id]);
+		const jpeg = await processPhoto(file.buffer);
+		const { foto_url: anterior } = await this.findById(id);
+		const nueva = await savePhoto(jpeg);
+		try {
+			await db.query('UPDATE alumnos SET foto_url = ? WHERE id = ?', [nueva, id]);
+		} catch (error) {
+			await deletePhoto(nueva);
+			throw error;
+		}
+		if (anterior && anterior !== nueva) await deletePhoto(anterior);
 		return this.findById(id);
 	}
 

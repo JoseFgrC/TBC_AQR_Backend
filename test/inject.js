@@ -3,21 +3,25 @@ import { Duplex } from 'node:stream';
 
 // Ejecuta una petición contra una app de Express sin abrir puertos, eligiendo la IP de origen
 // (remoteAddress), que con un servidor real en las pruebas siempre sería 127.0.0.1.
-export const inject = (app, { method = 'GET', url = '/', headers = {}, body, remoteAddress = '127.0.0.1' } = {}) =>
+// body: objeto que se manda como JSON; rawBody: Buffer tal cual (p. ej. multipart), con sus headers.
+export const inject = (app, { method = 'GET', url = '/', headers = {}, body, rawBody, remoteAddress = '127.0.0.1' } = {}) =>
 	new Promise((resolve, reject) => {
 		const socket = new Duplex({ read() {}, write(_chunk, _encoding, callback) { callback(); } });
 		Object.defineProperty(socket, 'remoteAddress', { value: remoteAddress });
 		const req = new http.IncomingMessage(socket);
-		const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+		const payload = rawBody ?? (body === undefined ? null : Buffer.from(JSON.stringify(body)));
 		req.method = method;
 		req.url = url;
 		req.headers = Object.fromEntries(Object.entries({
 			host: 'localhost',
 			...(payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {}),
+			// rawBody: el content-type lo pone quien llama (headers).
 			...headers,
 		}).map(([key, value]) => [key.toLowerCase(), value]));
 		if (payload) req.push(payload);
 		req.push(null);
+		// Como el parser HTTP al recibir todo el cuerpo; sin esto multer lo trata como abortado.
+		req.complete = true;
 
 		const res = new http.ServerResponse(req);
 		const chunks = [];
