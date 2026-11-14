@@ -2,8 +2,7 @@ node_modules/
 .env
 uploads/
 
-# No se suben: pruebas, documentación de Postman y migraciones locales
-test/
+# No se suben: documentación de Postman (con datos de prueba) ni la auditoría de seguridad
 postman/
 ENDPOINTS_POSTMAN.txt
-database/migraciones/
+AUDITORIA.md

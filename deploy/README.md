@@ -176,8 +176,7 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
 - Cuando una migración se incorpora a `schema.sql`, agrega en su cabecera la línea
   `Incluye database/migraciones/<archivo>.sql`: así una base creada desde `schema.sql` la marca como
   ya aplicada y no la vuelve a ejecutar.
-- **Hoy `database/migraciones/` está en `.gitignore`**: mientras siga así, la VM nunca recibe
-  migraciones. Quítala del `.gitignore` antes de la primera que necesites en producción.
+- `database/migraciones/` está versionada: lo que subas ahí llega a la VM con `actualizar.sh`.
 
 ## 8. Lista de verificación final
 

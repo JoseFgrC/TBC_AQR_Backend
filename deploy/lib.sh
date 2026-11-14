@@ -157,7 +157,7 @@ aplicar_migraciones() {
 	local -a pendientes=()
 	asegurar_tabla_migraciones
 	if [[ ! -d $dir ]]; then
-		info "No existe database/migraciones/ (en el repo está en .gitignore): no hay migraciones que aplicar."
+		info "No existe database/migraciones/: no hay migraciones que aplicar."
 		return 0
 	fi
 	shopt -s nullglob
