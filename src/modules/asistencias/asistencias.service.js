@@ -2,6 +2,7 @@ import { db } from '../../config/db.js';
 import { AppError } from '../../middlewares/error.middlewares.js';
 import TelegramService from '../notificaciones/telegram.service.js';
 import { hoy } from '../horarios/horarios.service.js';
+import { logger } from '../../utils/logger.js';
 
 // Debe coincidir con v_minutos_minimos de sp_registrar_asistencia.
 const MINUTOS_MINIMOS_SALIDA = 10;
@@ -31,6 +32,41 @@ const scanErrorContext = async token => {
 	};
 };
 
+// Avisos de Telegram de un escaneo: van en segundo plano para que la fila de la puerta no espere
+// a Telegram (AUDITORIA.md, M6). Cada envío tiene un tope de 3 s; al terminar todos, si al menos uno
+// salió, se marca la asistencia con sp_marcar_notificacion_enviada.
+export const SEND_TIMEOUT_MS = 3000;
+const pending = new Set();
+
+// Resuelve false si el envío no termina a tiempo (el mensaje podría llegar después, pero no se espera).
+const withTimeout = (promise, ms) => {
+	let timer;
+	const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), ms); });
+	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
+
+export const notifyTutors = async (asistencia, alumnoNombre, tutores, { timeoutMs = SEND_TIMEOUT_MS } = {}) => {
+	const envios = await Promise.all(tutores.map(tutor => withTimeout(
+		TelegramService.notifyAttendance(tutor.telegram_chat_id, alumnoNombre, asistencia).catch(() => false),
+		timeoutMs,
+	)));
+	const enviados = envios.filter(Boolean).length;
+	if (enviados) await db.query('CALL sp_marcar_notificacion_enviada(?)', [asistencia.id]);
+	return enviados;
+};
+
+// Lanza los avisos sin esperar; nunca rechaza. Devuelve la promesa (para pruebas y el apagado).
+export const queueTutorNotices = (asistencia, alumnoNombre, tutores, options) => {
+	const job = notifyTutors(asistencia, alumnoNombre, tutores, options)
+		.catch(error => { logger.error('Avisos del escaneo', error.code ?? error.message); return 0; })
+		.finally(() => pending.delete(job));
+	pending.add(job);
+	return job;
+};
+
+// Para el apagado ordenado: espera los avisos que aún están en curso.
+export const pendingTutorNotices = () => Promise.allSettled([...pending]);
+
 export default class AsistenciasService {
 	static async scan(token, adminId) {
 		// sp_registrar_asistencia devuelve: [0] alumno + asistencia, [1] tutores a los que hay que avisar.
@@ -44,12 +80,12 @@ export default class AsistenciasService {
 		const registro = result[0][0];
 		const tutores = result[1];
 		const asistencia = { id: registro.id_asistencia, tipo: registro.tipo_registrado, estado: registro.estado, hora_programada: registro.hora_programada, fecha_hora: registro.fecha_hora };
-		const envios = await Promise.all(tutores.map(tutor => TelegramService.notifyAttendance(tutor.telegram_chat_id, registro.nombre, asistencia)));
-		const tutoresNotificados = envios.filter(Boolean).length;
-		if (tutoresNotificados) await db.query('CALL sp_marcar_notificacion_enviada(?)', [asistencia.id]);
+		if (tutores.length) queueTutorNotices(asistencia, registro.nombre, tutores);
 		return {
 			alumno: { id: registro.id, nombre: registro.nombre, grado: registro.grado, foto_url: registro.foto_url },
-			asistencia: { ...asistencia, notificacion_enviada: tutoresNotificados > 0, tutores_notificados: tutoresNotificados },
+			// Los avisos quedan EN COLA: todavía no se sabe si llegaron. notificacion_enviada en la BD
+			// se marca cuando Telegram confirma al menos uno.
+			asistencia: { ...asistencia, tutores_por_avisar: tutores.length },
 		};
 	}
 
