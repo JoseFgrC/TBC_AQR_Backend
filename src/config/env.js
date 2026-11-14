@@ -42,7 +42,7 @@ export const env = {
 		port: Number(process.env.DB_PORT || 3306),
 		user: process.env.DB_USER || 'root',
 		password: process.env.DB_PASSWORD || '',
-		database: process.env.DB_NAME || 'asistencia_escolar',
+		database: process.env.DB_NAME || 'TBC_AQR',
 	},
 	jwtSecret: validateJwtSecret(process.env.JWT_SECRET),
 	jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',

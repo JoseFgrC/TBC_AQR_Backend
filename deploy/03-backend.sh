@@ -6,9 +6,11 @@
 #
 # Qué hace:
 #   1. npm ci --omit=dev y comprueba que bcrypt carga y funciona en ARM.
-#   2. Completa el .env (sin tocar lo que ya tenga): NODE_ENV, JWT_SECRET (openssl rand -base64 48),
-#      HOST=127.0.0.1, TRUST_PROXY=loopback, PUBLIC_URL y ALLOWED_ORIGINS con https://<dominio>, y
-#      pide TELEGRAM_BOT_TOKEN (oculto) y SCHOOL_NAME. Las credenciales de MySQL las pone 02-mysql.sh.
+#   2. Completa el .env con las mismas variables que .env.example: NODE_ENV, PORT, HOST=127.0.0.1,
+#      API_PREFIX, TRUST_PROXY=loopback, PUBLIC_URL y ALLOWED_ORIGINS con https://<dominio>,
+#      JWT_SECRET (openssl rand -base64 48) y, si faltan, DB_POOL_SIZE, JWT_EXPIRES_IN y
+#      TELEGRAM_POLLING; pide TELEGRAM_BOT_TOKEN (oculto) y SCHOOL_NAME. Las credenciales de MySQL
+#      las pone 02-mysql.sh.
 #   3. Crea uploads/ (solo el usuario ubuntu puede leerla y escribirla).
 #   4. Arranca con PM2 (ecosystem.config.cjs), lo guarda y configura el arranque automático.
 #   5. Comprueba http://127.0.0.1:3000/api/health y que el puerto 3000 solo escuche en 127.0.0.1.
@@ -48,19 +50,29 @@ env_set TRUST_PROXY loopback
 env_set API_PREFIX /api
 env_set DB_NAME "$DB_NAME"
 env_set DB_USER "$DB_APP_USER"
+# Valores con default razonable: solo se escriben si faltan (respeta lo que hayas ajustado).
+env_set_si_falta DB_POOL_SIZE 10
+env_set_si_falta JWT_EXPIRES_IN 8h
+env_set_si_falta TELEGRAM_POLLING true
 # El dominio no es secreto: se actualiza en cada ejecución por si cambió.
 env_set PUBLIC_URL "https://$DOMINIO"
 env_set ALLOWED_ORIGINS "https://$DOMINIO"
 
-if env_tiene JWT_SECRET; then
+# El backend no arranca con un JWT_SECRET de menos de 32 caracteres o que empiece con "cambia-".
+SECRETO_ACTUAL="$(env_get JWT_SECRET)"
+if [[ -n $SECRETO_ACTUAL && ${#SECRETO_ACTUAL} -ge 32 && ! ${SECRETO_ACTUAL,,} =~ ^cambia- ]]; then
 	ok "JWT_SECRET ya existe: se conserva (cambiarlo cerraría todas las sesiones)."
 else
+	if [[ -n $SECRETO_ACTUAL ]]; then
+		aviso "El JWT_SECRET actual no sirve (corto o de ejemplo): se genera uno nuevo."
+	fi
 	SECRETO="$(openssl rand -base64 48 | tr -d '\n')"
 	[[ ${#SECRETO} -ge 60 ]] || fallar "openssl no generó el JWT_SECRET."
 	env_set JWT_SECRET "$SECRETO"
 	unset SECRETO
 	ok "JWT_SECRET generado con openssl rand -base64 48."
 fi
+unset SECRETO_ACTUAL
 
 if env_tiene TELEGRAM_BOT_TOKEN; then
 	ok "TELEGRAM_BOT_TOKEN ya existe: se conserva."
