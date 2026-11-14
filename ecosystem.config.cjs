@@ -13,6 +13,9 @@ module.exports = {
 		instances: 1,
 		autorestart: true,
 		max_memory_restart: '300M',
+		// Tiempo que PM2 espera el apagado ordenado (SIGINT) antes de matar el proceso; el backend
+		// se fuerza a salir a los 8 s (src/utils/shutdown.js).
+		kill_timeout: 10000,
 		// Reinicios rápidos seguidos: espera creciente en lugar de reiniciar en bucle.
 		exp_backoff_restart_delay: 200,
 		time: true,

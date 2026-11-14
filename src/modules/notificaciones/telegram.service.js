@@ -50,6 +50,11 @@ export default class TelegramService {
 		return botUsername;
 	}
 
+	// Apagado ordenado: deja de pedir mensajes a Telegram.
+	static async stopPolling() {
+		if (bot?.isPolling?.()) await bot.stopPolling({ cancel: true });
+	}
+
 	// Solo para pruebas: reemplaza el bot por uno simulado (o null).
 	static useBot(fakeBot) {
 		bot = fakeBot;
