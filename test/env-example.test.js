@@ -21,7 +21,10 @@ const variables = new Map(lineas.flatMap(linea => {
 }));
 
 test('cada process.env.X del código está en .env.example', () => {
-	const usadas = new Set([...archivosJs('src'), ...archivosJs('scripts'), 'server.js']
+	// scripts/guia/ es una herramienta de desarrollo: sus variables (GUIA_*, PLAYWRIGHT_PATH, CHROME_PATH)
+	// se documentan en scripts/guia/README.md y no van en el .env del servidor.
+	const scripts = archivosJs('scripts').filter(archivo => !archivo.startsWith(path.join('scripts', 'guia') + path.sep));
+	const usadas = new Set([...archivosJs('src'), ...scripts, 'server.js']
 		.flatMap(archivo => [...leer(archivo).matchAll(/process\.env\.([A-Z_]+)/g)].map(m => m[1])));
 	const faltan = [...usadas].filter(nombre => !variables.has(nombre) && !SOLO_PRUEBAS.has(nombre));
 	assert.deepEqual(faltan, []);
