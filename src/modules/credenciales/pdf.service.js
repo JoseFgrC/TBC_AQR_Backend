@@ -1,7 +1,11 @@
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { env } from '../../config/env.js';
+import EscuelaService from '../escuela/escuela.service.js';
 import { loadPhoto } from '../alumnos/fotos.service.js';
+
+// Nombre de la escuela (tabla escuela). Cada generador llama antes a EscuelaService.datos().
+const escuela = () => EscuelaService.actual().nombre;
 
 // Tarjeta CR80 (tamaño credencial bancaria): 85.6 x 54 mm, impresa a tamaño real en hoja carta.
 const MM = 72 / 25.4;
@@ -88,7 +92,7 @@ const drawCard = (doc, x, y, alumno, photo, qr) => {
 	doc.rect(x, y, CARD_W, HEADER_H).fill(PRIMARY);
 	doc.restore();
 	doc.fillColor('#ffffff');
-	drawSchoolName(doc, env.schoolName.toUpperCase(), x + PAD, y, CARD_W - 2 * PAD);
+	drawSchoolName(doc, escuela().toUpperCase(), x + PAD, y, CARD_W - 2 * PAD);
 	doc.font('Helvetica').fontSize(5.5).text('CREDENCIAL DE ALUMNO', x + PAD, y + 18, { width: CARD_W - 2 * PAD, align: 'center', lineBreak: false });
 
 	const bodyY = y + HEADER_H + QR_QUIET + 0.5;
@@ -142,12 +146,13 @@ const drawPageGuides = doc => {
 
 // alumnos: [{ id, nombre, grado, foto_url, qr_token }]. Acomoda 8 credenciales por hoja carta.
 export const generateCredentialsPdf = async alumnos => {
+	await EscuelaService.datos();
 	const assets = await Promise.all(alumnos.map(async alumno => ({
 		alumno,
 		photo: await loadPhoto(alumno.foto_url),
 		qr: QRCode.create(alumno.qr_token, { errorCorrectionLevel: QR_ECC }).modules,
 	})));
-	const doc = new PDFDocument({ size: 'LETTER', margin: 0, autoFirstPage: false, info: { Title: 'Credenciales', Author: env.schoolName } });
+	const doc = new PDFDocument({ size: 'LETTER', margin: 0, autoFirstPage: false, info: { Title: 'Credenciales', Author: escuela() } });
 	const chunks = [];
 	doc.on('data', chunk => chunks.push(chunk));
 	const done = new Promise(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))));

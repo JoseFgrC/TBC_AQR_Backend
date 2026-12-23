@@ -1,3 +1,5 @@
+import { nombreConBaja } from './reporte.service.js';
+
 // CSV para Excel: UTF-8 con BOM (sin él, Excel en Windows muestra "MarÃ­a"), separador coma,
 // fin de línea CRLF y las mismas columnas que la tabla del PDF.
 export const BOM = '﻿';
@@ -19,7 +21,7 @@ export const generateAttendanceCsv = report => {
 	report.alumnos.forEach((alumno, index) => {
 		lines.push(row([
 			index + 1,
-			alumno.nombre,
+			nombreConBaja(alumno),
 			...(conGrupo ? [alumno.grado] : []),
 			alumno.asistencias,
 			alumno.faltas,

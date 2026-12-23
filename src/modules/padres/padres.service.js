@@ -15,7 +15,11 @@ export default class PadresService {
 	}
 
 	static async list() {
-		const [rows] = await db.query(`SELECT ${COLUMNS}, COUNT(t.id_alumno) AS total_alumnos FROM padres p LEFT JOIN alumno_tutores t ON t.id_padre = p.id GROUP BY p.id ORDER BY p.nombre`);
+		// alumnos: nombres de sus alumnos activos, para la lista de Tutores.
+		const [rows] = await db.query(`SELECT ${COLUMNS}, COUNT(t.id_alumno) AS total_alumnos,
+			GROUP_CONCAT(IF(a.activo, a.nombre, NULL) ORDER BY a.nombre SEPARATOR ', ') AS alumnos
+			FROM padres p LEFT JOIN alumno_tutores t ON t.id_padre = p.id LEFT JOIN alumnos a ON a.id = t.id_alumno
+			GROUP BY p.id ORDER BY p.nombre`);
 		return rows;
 	}
 
