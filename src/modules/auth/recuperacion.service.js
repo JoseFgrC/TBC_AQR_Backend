@@ -4,6 +4,7 @@ import { AppError } from '../../middlewares/error.middlewares.js';
 import { logger } from '../../utils/logger.js';
 import { hashPassword } from '../../utils/password.js';
 import TelegramService from '../notificaciones/telegram.service.js';
+import CorreoService, { escapeHtml } from '../notificaciones/correo.service.js';
 import { recuperacionRepository } from './recuperacion.repository.js';
 import {
 	ADMIN_LINK_PREFIX, LINK_MINUTES, MAX_ATTEMPTS, RECOVERY_MINUTES, TIPO_RECUPERAR, TIPO_VINCULAR,
@@ -12,19 +13,42 @@ import {
 
 // Mismo texto exista o no la cuenta, tenga o no Telegram: no revela qué correos están registrados.
 export const REQUEST_MESSAGE = 'Si la cuenta existe y tiene Telegram, te llegó un código. ¿No te llegó? Pide ayuda al administrador del sistema.';
+export const REQUEST_MESSAGE_CORREO = 'Si la cuenta existe, te enviamos un código a su correo. Revisa también la carpeta de spam. ¿No te llegó? Pide ayuda al administrador del sistema.';
 export const INVALID_CODE_MESSAGE = 'El código no es válido o ya venció. Pide uno nuevo.';
 export const PASSWORD_CHANGED_TEXT = 'Se cambió tu contraseña. Si no fuiste tú, avisa al administrador.';
+
+const correoCodigo = codigo => ({
+	subject: `Tu código para recuperar la contraseña: ${codigo}`,
+	text: `Tu código para recuperar la contraseña es: ${codigo}\n\nEscríbelo en la pantalla "¿Olvidaste tu contraseña?". Vence en ${RECOVERY_MINUTES} minutos y sirve una sola vez.\nSi no lo pediste, ignora este correo: tu contraseña no cambia.`,
+	html: `<p>Tu código para recuperar la contraseña es:</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">${escapeHtml(codigo)}</p><p>Escríbelo en la pantalla "¿Olvidaste tu contraseña?". Vence en ${RECOVERY_MINUTES} minutos y sirve una sola vez.</p><p>Si no lo pediste, ignora este correo: tu contraseña no cambia.</p>`,
+});
+const CORREO_CAMBIO = {
+	subject: 'Se cambió tu contraseña',
+	text: `${PASSWORD_CHANGED_TEXT}\nSe cerraron todas las sesiones abiertas de tu cuenta.`,
+	html: `<p>${escapeHtml(PASSWORD_CHANGED_TEXT)}</p><p>Se cerraron todas las sesiones abiertas de tu cuenta.</p>`,
+};
 
 const recoveryText = codigo =>
 	`🔐 Tu código para recuperar la contraseña es: ${codigo}\n\nVence en ${RECOVERY_MINUTES} minutos y sirve una sola vez. Si no lo pediste, ignora este mensaje: tu contraseña no cambia. Si te llegan varios sin pedirlos, avisa al administrador.`;
 
 // Las dependencias llegan por parámetro para probar la lógica sin BD ni Telegram (test/recuperacion.service.test.js).
 // Nunca se escriben en el log el código ni el chat_id.
-export const createRecuperacionService = ({ repo, telegram, hash = hashPassword, checkPassword = bcrypt.compare }) => {
+export const createRecuperacionService = ({ repo, telegram, correo = { enabled: false, send: async () => false }, hash = hashPassword, checkPassword = bcrypt.compare }) => {
 	const service = {
-		// Si es una directora activa con Telegram, genera un código (anula el anterior) y se lo manda.
-		// En cualquier otro caso no hace nada; el controlador responde lo mismo sin esperar a esta función.
-		async request(email) {
+		// canal 'correo': cualquier cuenta activa, si hay SMTP. canal 'telegram': directora activa con
+		// Telegram. Genera un código (anula el anterior) y se lo manda. En cualquier otro caso no hace
+		// nada; el controlador responde lo mismo sin esperar a esta función.
+		async request(email, canal = 'telegram') {
+			if (canal === 'correo') {
+				const cuenta = correo.enabled ? await repo.findActiveByEmail(email) : null;
+				if (!cuenta) return;
+				const codigo = createRecoveryCode();
+				await repo.saveCode(cuenta.id, TIPO_RECUPERAR, hashCode(codigo), RECOVERY_MINUTES);
+				if (!(await correo.send({ to: cuenta.email, ...correoCodigo(codigo) }))) {
+					logger.warn(`Recuperación: no se pudo enviar el correo a la cuenta ${cuenta.id}`);
+				}
+				return;
+			}
 			const cuenta = await repo.findDirectoraByEmail(email);
 			if (!cuenta?.telegram_chat_id || !telegram.enabled) return;
 			const codigo = createRecoveryCode();
@@ -39,7 +63,8 @@ export const createRecuperacionService = ({ repo, telegram, hash = hashPassword,
 		async confirm({ email, codigo, password }) {
 			const invalid = new AppError(INVALID_CODE_MESSAGE, 400);
 			if (!isRecoveryCode(codigo)) throw invalid;
-			const cuenta = await repo.findDirectoraByEmail(email);
+			// Cualquier cuenta activa: el escáner solo puede tener un código si lo pidió por correo.
+			const cuenta = await repo.findActiveByEmail(email);
 			if (!cuenta) throw invalid;
 			const row = await repo.takeAttempt(cuenta.id, TIPO_RECUPERAR, MAX_ATTEMPTS);
 			if (!isUsable(row) || !sameHash(hashCode(codigo), row.codigo_hash)) throw invalid;
@@ -48,13 +73,14 @@ export const createRecuperacionService = ({ repo, telegram, hash = hashPassword,
 			await service.passwordChanged(cuenta.id, cuenta);
 		},
 
-		// Después de cualquier cambio de la propia contraseña: anula códigos pendientes y avisa por Telegram.
-		// Nunca lanza: una falla aquí no debe deshacer el cambio de contraseña.
+		// Después de cualquier cambio de la propia contraseña: anula códigos pendientes y avisa por Telegram
+		// y por correo. Nunca lanza: una falla aquí no debe deshacer el cambio de contraseña.
 		async passwordChanged(idAdmin, cuenta = null) {
 			try {
 				await repo.deleteCodes(idAdmin, TIPO_RECUPERAR);
-				const chatId = (cuenta ?? await repo.findAdminById(idAdmin))?.telegram_chat_id;
-				if (chatId) await telegram.notify(chatId, PASSWORD_CHANGED_TEXT);
+				const datos = cuenta ?? await repo.findAdminById(idAdmin);
+				if (datos?.email && correo.enabled) await correo.send({ to: datos.email, ...CORREO_CAMBIO });
+				if (datos?.telegram_chat_id) await telegram.notify(datos.telegram_chat_id, PASSWORD_CHANGED_TEXT);
 			} catch (error) {
 				logger.error(`No se pudo avisar el cambio de contraseña de la cuenta ${idAdmin}`, error.code ?? error.name);
 			}
@@ -105,4 +131,4 @@ export const createRecuperacionService = ({ repo, telegram, hash = hashPassword,
 	return service;
 };
 
-export default createRecuperacionService({ repo: recuperacionRepository, telegram: TelegramService });
+export default createRecuperacionService({ repo: recuperacionRepository, telegram: TelegramService, correo: CorreoService });
