@@ -17,6 +17,10 @@ export const createFakeRepo = clock => {
 	return {
 		cuentas,
 		codigos,
+		async findActiveByEmail(email) {
+			await tick();
+			return cuentas.find(c => c.email === email.toLowerCase() && c.activo) ?? null;
+		},
 		async findDirectoraByEmail(email) {
 			await tick();
 			return cuentas.find(c => c.email === email.toLowerCase() && c.rol === 'directora' && c.activo) ?? null;
@@ -79,3 +83,15 @@ export const createFakeTelegram = () => ({
 });
 
 export const lastCode = telegram => telegram.sent.at(-1)?.text.match(/\b(\d{6})\b/)?.[1] ?? null;
+
+// Correo falso: guarda lo "enviado" (to, subject, text, html). enabled = SMTP configurado.
+export const createFakeCorreo = () => ({
+	enabled: true,
+	sent: [],
+	async send(mensaje) {
+		this.sent.push(mensaje);
+		return true;
+	},
+});
+
+export const lastMailCode = correo => correo.sent.at(-1)?.text.match(/\b(\d{6})\b/)?.[1] ?? null;

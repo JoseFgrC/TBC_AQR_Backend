@@ -29,6 +29,9 @@ export const diasHabiles = (desde, hasta, { festivos = [] } = {}) => {
 const pad = value => String(value).padStart(2, '0');
 const hora = (fecha, minutos) => `${fecha} ${pad(Math.floor(minutos / 60))}:${pad(minutos % 60)}:00`;
 
+// Catálogo de grupos simulado (2026-12-22: el reporte filtra por id_grupo).
+export const GRUPOS = { '1°A': 1, '2°B': 2, '3°C': 3 };
+
 // -> { alumnos: filas del SP, registros: Map(id -> filas de sp_historial), dias }
 export const simularGrupo = ({ total = 25, grado = '1°A', desde = '2026-10-01', hasta = '2026-10-31', seed = 7, festivos = [] } = {}) => {
 	const rand = random(seed);
@@ -62,7 +65,7 @@ export const simularGrupo = ({ total = 25, grado = '1°A', desde = '2026-10-01',
 		}
 		registros.set(id, filas.reverse()); // el SP los da del más reciente al más antiguo
 		return {
-			id, nombre, grado,
+			id, nombre, id_grupo: GRUPOS[grado] ?? null, grado,
 			dias_clase: dias.length,
 			asistencias,
 			puntuales: asistencias - retardos,
@@ -83,5 +86,9 @@ export const responderReporte = ({ alumnos, registros, dias }) => async (sql, pa
 	}
 	if (sql.includes('WITH RECURSIVE dias')) return [dias.filter(d => d >= params[0] && d <= params[1]).map(fecha => ({ fecha }))];
 	if (sql.startsWith('CALL sp_historial_asistencias')) return [[registros.get(Number(params[0])) ?? [], {}]];
+	if (sql.startsWith('SELECT nombre FROM grupos')) {
+		const nombre = Object.keys(GRUPOS).find(key => GRUPOS[key] === Number(params[0]));
+		return [nombre ? [{ nombre }] : []];
+	}
 	throw new Error(`BD simulada: consulta sin respuesta: ${sql}`);
 };

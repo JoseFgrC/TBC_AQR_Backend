@@ -4,22 +4,19 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
-import { createRequire } from 'node:module';
 
 // Redes con IPv6 roto: IPv4 primero y 2 s por intento, y un log de "Telegram polling" que muestre la
-// causa real ("EFATAL: AggregateError" sola no sirve para diagnosticar) sin el token.
+// causa real ("fetch failed" sola no sirve para diagnosticar) sin el token.
 const { describeTelegramError } = await import('../src/modules/notificaciones/telegram.service.js');
-const { FatalError, TelegramError } = createRequire(import.meta.url)('node-telegram-bot-api/src/errors.js');
 
 const TOKEN = '1234567890:AAH-token_de_prueba_secreto_0123456789';
 
-// Lo que llega en polling_error cuando no conecta ni IPv6 ni IPv4: FatalError -> RequestError -> AggregateError.
+// Lo que lanza fetch cuando no conecta ni IPv6 ni IPv4: TypeError "fetch failed" -> AggregateError.
 const errorDeRed = () => {
 	const ipv6 = Object.assign(new Error('connect ENETUNREACH 2001:67c:4e8:f004::9:443'), { code: 'ENETUNREACH', syscall: 'connect', address: '2001:67c:4e8:f004::9', port: 443 });
 	const ipv4 = Object.assign(new Error('connect ETIMEDOUT 149.154.167.220:443'), { code: 'ETIMEDOUT', syscall: 'connect', address: '149.154.167.220', port: 443 });
 	const agregado = Object.assign(new AggregateError([ipv6, ipv4]), { code: 'ETIMEDOUT' });
-	const peticion = Object.assign(new Error(`AggregateError (POST https://api.telegram.org/bot${TOKEN}/getUpdates)`), { name: 'RequestError', cause: agregado });
-	return new FatalError(peticion);
+	return new TypeError(`fetch failed (POST https://api.telegram.org/bot${TOKEN}/getUpdates)`, { cause: agregado });
 };
 
 describe('red: IPv4 primero', () => {
@@ -35,9 +32,9 @@ describe('red: IPv4 primero', () => {
 });
 
 describe('describeTelegramError', () => {
-	test('EFATAL con AggregateError: muestra cada intento (código, IP y puerto)', () => {
+	test('fetch failed con AggregateError: muestra cada intento (código, IP y puerto)', () => {
 		const texto = describeTelegramError(errorDeRed(), TOKEN);
-		assert.match(texto, /^EFATAL: /);
+		assert.match(texto, /^fetch failed /);
 		assert.match(texto, /AggregateError \[ENETUNREACH connect 2001:67c:4e8:f004::9:443, ETIMEDOUT connect 149\.154\.167\.220:443\]/);
 	});
 
@@ -46,13 +43,15 @@ describe('describeTelegramError', () => {
 		assert.ok(!texto.includes(TOKEN), texto);
 		assert.ok(!texto.includes('AAH-token_de_prueba'), texto);
 		// Aunque no se pase el token, el patrón bot<id>:<secreto> de las URLs se tacha.
-		const sinToken = describeTelegramError(new FatalError(new Error(`fallo en https://api.telegram.org/bot${TOKEN}/sendMessage`)), undefined);
+		const sinToken = describeTelegramError(new Error(`fallo en https://api.telegram.org/bot${TOKEN}/sendMessage`), undefined);
 		assert.ok(!sinToken.includes(TOKEN), sinToken);
 		assert.match(sinToken, /bot<token>/);
 	});
 
 	test('error de la API: código y descripción de Telegram', () => {
-		const error = new TelegramError('ETELEGRAM: 409 Conflict', { body: { ok: false, error_code: 409, description: 'Conflict: terminated by other getUpdates request' } });
+		const error = Object.assign(new Error('ETELEGRAM: 409 Conflict'), {
+			code: 'ETELEGRAM', response: { statusCode: 409, body: { ok: false, error_code: 409, description: 'Conflict: terminated by other getUpdates request' } },
+		});
 		assert.match(describeTelegramError(error, TOKEN), /Telegram 409: Conflict: terminated by other getUpdates request/);
 	});
 

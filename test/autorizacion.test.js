@@ -27,24 +27,48 @@ const routers = {
 	'/api/padres': (await import('../src/modules/padres/padres.routes.js')).default,
 	'/api/credenciales': (await import('../src/modules/credenciales/credenciales.routes.js')).default,
 	'/api/horarios': (await import('../src/modules/horarios/horarios.routes.js')).default,
+	'/api/calificaciones': (await import('../src/modules/calificaciones/calificaciones.routes.js')).default,
+	'/api/grupos': (await import('../src/modules/grupos/grupos.routes.js')).default,
+	'/api/alumno': (await import('../src/modules/portal/portal.routes.js')).default,
+	'/api/escuela': (await import('../src/modules/escuela/escuela.routes.js')).default,
 };
+const { signAlumnoToken } = await import('../src/middlewares/alumno-auth.middlewares.js');
 
-// Quién puede usar cada ruta: 'publico' (sin sesión), 'sesion' (directora y escaner) o 'directora'.
+// Quién puede usar cada ruta: 'publico' (sin sesión), 'sesion' (directora y escaner), 'directora' o
+// 'alumno' (solo la sesión del portal del alumno).
 const ACCESO = {
 	'POST /api/auth/login': 'publico',
+	'GET /api/auth/recuperar/opciones': 'publico',
 	'POST /api/auth/recuperar/solicitar': 'publico',
 	'POST /api/auth/recuperar/confirmar': 'publico',
 	'GET /api/auth/me': 'sesion',
+	'POST /api/auth/logout': 'sesion',
 	'PATCH /api/auth/password': 'sesion',
+	'PATCH /api/auth/perfil': 'sesion',
 	'GET /api/auth/telegram': 'directora',
 	'POST /api/auth/telegram/enlace': 'directora',
 	'DELETE /api/auth/telegram': 'directora',
 	'POST /api/auth/registro': 'directora',
 	'GET /api/auth/usuarios': 'directora',
+	'PATCH /api/auth/usuarios/:id': 'directora',
 	'PATCH /api/auth/usuarios/:id/estado': 'directora',
+	'POST /api/auth/usuarios/:id/sesiones/cerrar': 'directora',
 	'PATCH /api/auth/usuarios/:id/password': 'directora',
 
+	'GET /api/grupos': 'directora',
+	'POST /api/grupos': 'directora',
+	'POST /api/grupos/mover': 'directora',
+	'GET /api/grupos/:id': 'directora',
+	'PUT /api/grupos/:id': 'directora',
+	'PATCH /api/grupos/:id/estado': 'directora',
+	'POST /api/grupos/:id/promover': 'directora',
+
 	'GET /api/alumnos': 'directora',
+	'GET /api/alumnos/acceso': 'directora',
+	'POST /api/alumnos/acceso/hojas': 'directora',
+	'GET /api/alumnos/:id/acceso': 'directora',
+	'PATCH /api/alumnos/:id/acceso': 'directora',
+	'POST /api/alumnos/:id/acceso/codigo': 'directora',
 	'GET /api/alumnos/:id': 'directora',
 	'POST /api/alumnos': 'directora',
 	'PUT /api/alumnos/:id': 'directora',
@@ -53,6 +77,7 @@ const ACCESO = {
 	'DELETE /api/alumnos/:id/tutores/:padreId': 'directora',
 
 	'POST /api/asistencias/escanear': 'sesion',
+	'GET /api/asistencias/resumen': 'directora',
 	'GET /api/asistencias/historial': 'directora',
 	'GET /api/asistencias/reporte': 'directora',
 	'GET /api/asistencias/reporte/pdf': 'directora',
@@ -80,6 +105,37 @@ const ACCESO = {
 	'GET /api/horarios/dias-especiales': 'directora',
 	'PUT /api/horarios/dias-especiales/:fecha': 'directora',
 	'DELETE /api/horarios/dias-especiales/:fecha': 'directora',
+
+	'GET /api/calificaciones/materias': 'directora',
+	'POST /api/calificaciones/materias': 'directora',
+	'PUT /api/calificaciones/materias/:id': 'directora',
+	'GET /api/calificaciones/ciclos': 'directora',
+	'POST /api/calificaciones/ciclos': 'directora',
+	'PATCH /api/calificaciones/periodos/:id': 'directora',
+	'GET /api/calificaciones': 'directora',
+	'PUT /api/calificaciones': 'directora',
+	'GET /api/calificaciones/alumno/:id': 'directora',
+	'GET /api/calificaciones/historial': 'directora',
+	'GET /api/calificaciones/reporte': 'directora',
+	'GET /api/calificaciones/reporte/pdf': 'directora',
+	'GET /api/calificaciones/reporte/csv': 'directora',
+
+	'GET /api/escuela/publica': 'publico',
+	'GET /api/escuela/manifest.webmanifest': 'publico',
+	'GET /api/escuela': 'directora',
+	'PUT /api/escuela': 'directora',
+	'POST /api/escuela/logo': 'directora',
+	'DELETE /api/escuela/logo': 'directora',
+
+	'POST /api/alumno/activar': 'publico',
+	'POST /api/alumno/login': 'publico',
+	'GET /api/alumno/me': 'alumno',
+	'POST /api/alumno/logout': 'alumno',
+	'PATCH /api/alumno/password': 'alumno',
+	'GET /api/alumno/credencial': 'alumno',
+	'GET /api/alumno/calificaciones': 'alumno',
+	'GET /api/alumno/calificaciones/pdf': 'alumno',
+	'GET /api/alumno/asistencia': 'alumno',
 };
 
 // Rutas declaradas en los routers -> ['GET /api/alumnos/:id', ...]
@@ -99,10 +155,21 @@ const CUENTAS = new Map([
 
 const LLEGO_AL_CONTROLADOR = 418;
 const consultas = [];
+// Cuentas del portal del alumno (las consulta authenticateAlumno).
+const ALUMNOS = new Map([
+	[10, { id_alumno: 10, numero: '123456', token_version: 0, activo: 1, activada: 1, nombre: 'Alumno', alumno_activo: 1, foto_url: null, grupo: '1°', id_grupo: 1 }],
+	[11, { id_alumno: 11, numero: '234567', token_version: 0, activo: 0, activada: 1, nombre: 'Acceso desactivado', alumno_activo: 1, foto_url: null, grupo: '1°', id_grupo: 1 }],
+	[12, { id_alumno: 12, numero: '345678', token_version: 0, activo: 1, activada: 1, nombre: 'Dado de baja', alumno_activo: 0, foto_url: null, grupo: '1°', id_grupo: 1 }],
+	[13, { id_alumno: 13, numero: '456789', token_version: 3, activo: 1, activada: 1, nombre: 'Código nuevo', alumno_activo: 1, foto_url: null, grupo: '1°', id_grupo: 1 }],
+]);
 const bdSimulada = async (sql, params = []) => {
 	if (sql.startsWith('CALL sp_obtener_admin_por_id')) {
 		const cuenta = CUENTAS.get(Number(params[0]));
 		return [[cuenta ? [{ ...cuenta }] : [], {}]];
+	}
+	if (/FROM alumno_cuentas c JOIN alumnos a/.test(sql) && /WHERE c\.id_alumno = \?/.test(sql)) {
+		const alumno = ALUMNOS.get(Number(params[0]));
+		return [alumno ? [{ ...alumno }] : [], {}];
 	}
 	consultas.push(sql);
 	throw Object.assign(new Error('BD simulada: la petición llegó al controlador'), { statusCode: LLEGO_AL_CONTROLADOR });
@@ -169,7 +236,7 @@ describe('inventario de rutas', () => {
 		assert.equal(rutasDeclaradas.length, Object.keys(ACCESO).length);
 	});
 
-	test('la app monta exactamente estos 6 routers', () => {
+	test('la app monta exactamente estos 10 routers', () => {
 		const montados = app.router.stack.filter(layer => Array.isArray(layer.handle?.stack));
 		assert.equal(montados.length, Object.keys(routers).length);
 		for (const router of Object.values(routers)) {
@@ -212,8 +279,11 @@ describe('tokens inválidos -> 401 en todas las rutas con sesión', () => {
 	});
 });
 
+const DEL_PERSONAL = Object.keys(ACCESO).filter(r => !['publico', 'alumno'].includes(ACCESO[r]));
+const DEL_ALUMNO = Object.keys(ACCESO).filter(r => ACCESO[r] === 'alumno');
+
 describe('rol escaner', () => {
-	for (const ruta of Object.keys(ACCESO).filter(r => ACCESO[r] !== 'publico')) {
+	for (const ruta of DEL_PERSONAL) {
 		const permitida = ACCESO[ruta] === 'sesion';
 		test(`${ruta} -> ${permitida ? 'permitida' : '403 sin tocar la BD'}`, async () => {
 			const antes = consultas.length;
@@ -236,11 +306,66 @@ describe('rol escaner', () => {
 });
 
 describe('rol directora', () => {
-	for (const ruta of Object.keys(ACCESO).filter(r => ACCESO[r] !== 'publico')) {
+	for (const ruta of DEL_PERSONAL) {
 		test(`${ruta} -> permitida`, async () => {
 			assertPermitida(await pedir(ruta, TOKEN_DIRECTORA), ruta);
 		});
 	}
+});
+
+// Deny by default entre el personal y el portal del alumno: ningún token cruza al otro lado.
+const TOKEN_ALUMNO = signAlumnoToken({ id_alumno: 10, token_version: 0 });
+describe('portal del alumno: deny by default', () => {
+	test('un token de alumno -> 401 en TODAS las rutas del personal, sin tocar la BD', async () => {
+		for (const ruta of DEL_PERSONAL) {
+			const antes = consultas.length;
+			const res = await pedir(ruta, TOKEN_ALUMNO);
+			assert.equal(res.status, 401, `${ruta}: ${res.status} ${res.text}`);
+			assert.equal(consultas.length, antes, `${ruta}: el token de alumno llegó a consultar la BD`);
+		}
+	});
+
+	test('un token de alumno con id 1 (el de la directora) tampoco entra como ella', async () => {
+		const res = await pedir('GET /api/auth/me', signAlumnoToken({ id_alumno: 1, token_version: 0 }));
+		assert.equal(res.status, 401);
+	});
+
+	test('un token firmado con la clave del personal que dice "tipo: alumno" o trae audience -> 401', async () => {
+		for (const token of [firmar({ id: 1, rol: 'directora', tipo: 'alumno' }), firmar({ id: 1, rol: 'directora' }, { audience: 'portal-alumno' })]) {
+			for (const ruta of ['GET /api/auth/me', 'GET /api/alumnos', 'POST /api/asistencias/escanear']) {
+				assert.equal((await pedir(ruta, token)).status, 401, ruta);
+			}
+		}
+	});
+
+	for (const [nombre, token] of [['directora', TOKEN_DIRECTORA], ['escaner', TOKEN_ESCANER]]) {
+		test(`un token de ${nombre} -> 401 en todas las rutas del alumno, sin tocar la BD`, async () => {
+			for (const ruta of DEL_ALUMNO) {
+				const antes = consultas.length;
+				const res = await pedir(ruta, token);
+				assert.equal(res.status, 401, `${ruta}: ${res.status} ${res.text}`);
+				assert.equal(consultas.length, antes, `${ruta}: llegó a consultar la BD`);
+			}
+		});
+	}
+
+	test('un token del portal firmado con la clave del personal (sin la derivada) -> 401', async () => {
+		const falso = jwt.sign({ tipo: 'alumno', tv: 0 }, SECRETO, { issuer: 'asistencia-escolar', audience: 'portal-alumno', subject: '10', expiresIn: '1h' });
+		assert.equal((await pedir('GET /api/alumno/me', falso)).status, 401);
+	});
+
+	for (const ruta of DEL_ALUMNO) {
+		test(`${ruta} con token de alumno -> permitida`, async () => {
+			assertPermitida(await pedir(ruta, TOKEN_ALUMNO), ruta);
+		});
+	}
+
+	test('acceso desactivado, alumno de baja o código nuevo (token_version distinto) -> 401', async () => {
+		for (const id of [11, 12, 13, 99]) {
+			const res = await pedir('GET /api/alumno/me', signAlumnoToken({ id_alumno: id, token_version: 0 }));
+			assert.equal(res.status, 401, `alumno ${id}: ${res.status}`);
+		}
+	});
 });
 
 describe('la BD simulada no deja pasar nada por accidente', () => {
