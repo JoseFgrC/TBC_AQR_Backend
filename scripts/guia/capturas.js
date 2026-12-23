@@ -17,7 +17,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-	API, ALUMNO_UI, borrarDemo, DIRECTORA, ESCANER, arrancarBackend, cargarAsistencias, cargarDatos, conectarBd, crearApi, nuevaPassword, pausa, prepararDirectora,
+	ALUMNO_UI, borrarDemo, DIRECTORA, ESCANER, arrancarBackend, cargarAsistencias, cargarDatos, conectarBd, crearApi, nuevaPassword, pausa, prepararDirectora,
 } from './entorno.js';
 import { qrVideo } from './recursos.js';
 
@@ -156,7 +156,7 @@ try {
 	await shot(page, '10-alumnos-lista', 'Lista de alumnos');
 	await ir(page, '#/alumnos/nuevo');
 	await page.getByLabel('Nombre completo').fill(ALUMNO_UI.nombre);
-	await page.getByLabel(/Grado y grupo/).fill(ALUMNO_UI.grado);
+	await page.getByLabel('Grupo', { exact: true }).selectOption({ label: ALUMNO_UI.grado });
 	await shot(page, '11-alumnos-alta', 'Alta de un alumno');
 	await boton(page, 'Guardar').click().catch(async () => page.getByRole('button', { name: /Guardar|Crear|Dar de alta/ }).first().click());
 	await page.waitForURL(/#\/alumnos\/\d+/, { timeout: 15000 });
@@ -221,7 +221,8 @@ try {
 	};
 	const individual = await api('GET', `/credenciales/${ana.id}/pdf`);
 	await pdfAPng(individual.buffer, '34-credencial-pdf-recorte', 'Credencial impresa (recorte del PDF)', { x: 215, y: 267, w: 1060, h: 680, dpi: 300 });
-	const lote = await api('GET', `/credenciales/lote/pdf?grado=${encodeURIComponent('1°A')}`);
+	const id1A = (await api('GET', '/grupos')).find(grupo => grupo.nombre === '1°A').id;
+	const lote = await api('GET', `/credenciales/lote/pdf?id_grupo=${id1A}`);
 	await pdfAPng(lote.buffer, '35-credenciales-pdf-grupo', 'PDF por grupo: 8 credenciales por hoja con marcas de corte', { dpi: 80 });
 	await fs.writeFile(path.join(OUT, 'credenciales-1A.pdf'), lote.buffer);
 
@@ -235,20 +236,20 @@ try {
 
 	// ---------- 9. Asistencias ----------
 	await ir(page, '#/asistencias/historial');
-	await page.getByLabel('Grado').selectOption('1°A');
+	await page.getByLabel('Grupo', { exact: true }).selectOption({ label: '1°A' });
 	await boton(page, 'Consultar').click();
 	await shot(page, '60-asistencias-historial', 'Historial de entradas y salidas');
 	await ir(page, '#/asistencias');
 	const desde = (await bd.query('SELECT DATE_FORMAT(CURDATE() - INTERVAL 14 DAY, "%Y-%m-%d") d'))[0][0].d;
 	await page.getByLabel('Desde').fill(desde);
-	await page.getByLabel('Grado').selectOption('1°A');
+	await page.getByLabel('Grupo', { exact: true }).selectOption({ label: '1°A' });
 	await boton(page, 'Consultar').click();
 	await shot(page, '61-asistencias-reporte', 'Reporte de retardos y faltas con botones de descarga');
 	await shot(page, '62-asistencias-botones', 'Botones para descargar el reporte', { locator: '.report-downloads' });
-	const reporte = await api('GET', `/asistencias/reporte/pdf?desde=${desde}&hasta=${hoy}&grado=${encodeURIComponent('1°A')}`);
+	const reporte = await api('GET', `/asistencias/reporte/pdf?desde=${desde}&hasta=${hoy}&id_grupo=${id1A}`);
 	await pdfAPng(reporte.buffer, '63-reporte-pdf', 'Reporte de asistencia en PDF', { x: 40, y: 30, w: 855, h: 520, dpi: 110 });
 	await fs.writeFile(path.join(OUT, 'reporte-1A.pdf'), reporte.buffer);
-	const csv = await api('GET', `/asistencias/reporte/csv?desde=${desde}&hasta=${hoy}&grado=${encodeURIComponent('1°A')}`);
+	const csv = await api('GET', `/asistencias/reporte/csv?desde=${desde}&hasta=${hoy}&id_grupo=${id1A}`);
 	await fs.writeFile(path.join(OUT, 'reporte-1A.csv'), csv.buffer);
 
 	// ---------- 10. Mi cuenta: vincular Telegram y cambiar contraseña ----------

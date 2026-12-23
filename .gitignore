@@ -9,3 +9,10 @@ AUDITORIA.md
 
 # PDFs y CSV de muestra con datos falsos (scripts/muestras-*.js)
 muestras/
+
+# Variables de entorno (solo se sube la plantilla)
+.env.*
+!.env.example
+
+# Parámetros de una instalación adicional (deploy/instancia.env.example)
+instancia.env
