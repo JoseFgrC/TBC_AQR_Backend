@@ -11,6 +11,7 @@ const { default: app } = await import('../src/app.js');
 const { default: TelegramService } = await import('../src/modules/notificaciones/telegram.service.js');
 const { notifyTutors, pendingTutorNotices, SEND_TIMEOUT_MS } = await import('../src/modules/asistencias/asistencias.service.js');
 const { logger } = await import('../src/utils/logger.js');
+const { reiniciarCola } = await import('../src/modules/asistencias/avisos.cola.js');
 
 const REGISTRO = { id: 7, nombre: 'Alumno de Prueba', grado: '1A', foto_url: null, id_asistencia: 501, tipo_registrado: 'entrada', estado: 'puntual', hora_programada: '13:00', fecha_hora: '2026-11-16 12:58:00' };
 const TUTORES = [{ telegram_chat_id: '111' }, { telegram_chat_id: '222' }];
@@ -23,7 +24,8 @@ const escanear = () => inject(app, { method: 'POST', url: '/api/asistencias/esca
 const marcas = bd => bd.consultas.filter(c => c.sql.startsWith('CALL sp_marcar_notificacion_enviada'));
 const esperar = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-afterEach(() => mock.restoreAll());
+// Cada prueba empieza sin turnos de ritmo (1 msg/s por chat) ni reintentos pendientes de la anterior.
+afterEach(() => { mock.restoreAll(); reiniciarCola(); });
 
 describe('el escaneo no espera a Telegram', () => {
 	test('con Telegram colgado, responde 201 de inmediato con los avisos en cola', async () => {
@@ -114,5 +116,33 @@ describe('notifyTutors', () => {
 		mock.method(TelegramService, 'notifyAttendance', () => new Promise(() => {}));
 		assert.equal(await notifyTutors({ id: 9 }, 'Alumno', TUTORES, { timeoutMs: 20 }), 0);
 		assert.equal(marcas(bd).length, 0);
+	});
+});
+
+describe('con el cliente real de Telegram (sin red)', () => {
+	test('si Telegram falla (red caída o respuesta rara), el escaneo responde 201 y no se marca', async () => {
+		const { createTelegramClient } = await import('../src/modules/notificaciones/telegram.service.js');
+		const bd = bdCon(TUTORES);
+		mock.method(db, 'query', bd.query);
+		mock.method(logger, 'error', () => {});
+		const rechazos = [];
+		const alRechazo = reason => rechazos.push(reason);
+		process.on('unhandledRejection', alRechazo);
+		try {
+			for (const fetchImpl of [
+				async () => { throw new TypeError('fetch failed'); },
+				async () => ({ status: 502, json: async () => { throw new SyntaxError('no es JSON'); } }),
+			]) {
+				TelegramService.useBot(createTelegramClient('123456:prueba', { polling: false, fetchImpl }));
+				const res = await escanear();
+				assert.equal(res.status, 201, res.text);
+				await pendingTutorNotices();
+			}
+			assert.equal(marcas(bd).length, 0);
+			assert.deepEqual(rechazos, []);
+		} finally {
+			process.off('unhandledRejection', alRechazo);
+			TelegramService.useBot(null);
+		}
 	});
 });

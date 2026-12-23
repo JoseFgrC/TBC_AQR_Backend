@@ -7,8 +7,13 @@ export const validate = (schema, source = 'body') => (req, _res, next) => {
 	next();
 };
 
+// Entero positivo que cabe en INT de MySQL: uno mayor lo rechaza MySQL (ER_WARN_DATA_OUT_OF_RANGE) y sería un 500.
+const MAX_INT = 2147483647;
+// Solo número o texto: String(["5"]) también es "5" y un arreglo pasaría como entero.
+const isPositiveInt = value => ['number', 'string'].includes(typeof value) && /^[1-9]\d{0,9}$/.test(String(value)) && Number(value) <= MAX_INT;
+
 export const validId = (...names) => (req, _res, next) => {
-	const errors = names.filter(name => !/^[1-9]\d*$/.test(req.params[name] ?? '')).map(field => ({ field, message: 'ID inválido' }));
+	const errors = names.filter(name => !isPositiveInt(req.params[name] ?? '')).map(field => ({ field, message: 'ID inválido' }));
 	return errors.length ? next(new AppError('Errores de validación', 400, errors)) : next();
 };
 
@@ -36,7 +41,7 @@ export const stringField = (name, { required = true, min = 0, max = 255, email =
 
 export const intField = (name, { required = true } = {}) => (value, errors) => {
 	if (isEmpty(value)) { if (required) errors.push({ field: name, message: 'Campo requerido' }); return; }
-	if (!/^[1-9]\d*$/.test(String(value))) errors.push({ field: name, message: 'Debe ser un entero positivo' });
+	if (!isPositiveInt(value)) errors.push({ field: name, message: 'Debe ser un entero positivo' });
 };
 
 export const booleanField = (name, { required = true } = {}) => (value, errors) => {

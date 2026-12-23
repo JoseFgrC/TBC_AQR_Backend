@@ -25,7 +25,7 @@ const { logger } = await import('../src/utils/logger.js');
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 afterEach(() => mock.restoreAll());
 
-const FILA_ALUMNO = { id: 7, nombre: 'Alumno de Prueba', grado: '1A', foto_url: null, activo: 1, qr_token: 't' };
+const FILA_ALUMNO = { id: 7, nombre: 'Alumno de Prueba', id_grupo: 3, grado: '1°A', foto_url: null, activo: 1, qr_token: 't' };
 const responderAlumnos = async sql => {
 	if (sql.startsWith('CALL sp_crear_alumno')) return [[[{ id_alumno: 7 }], {}]];
 	if (sql.startsWith('CALL sp_obtener_alumno')) return [[[FILA_ALUMNO], [], {}]];
@@ -36,7 +36,7 @@ describe('foto_url fuera de los esquemas de alumno', () => {
 	test('los esquemas ya no declaran foto_url', () => {
 		const largo = 'x'.repeat(5000);
 		// Antes rechazaba más de 500 caracteres; ahora ni siquiera lo revisa porque no es un campo.
-		assert.equal(createAlumnoSchema({ nombre: 'A', foto_url: largo }).ok, true);
+		assert.equal(createAlumnoSchema({ nombre: 'A', id_grupo: 1, foto_url: largo }).ok, true);
 		assert.equal(updateAlumnoSchema({ foto_url: largo }).ok, true);
 	});
 
@@ -49,7 +49,7 @@ describe('foto_url fuera de los esquemas de alumno', () => {
 		}));
 		const res = await inject(app, {
 			method: 'POST', url: '/api/alumnos', headers: auth('directora'), remoteAddress: nuevaIp(),
-			body: { nombre: 'Alumno de Prueba', foto_url: 'https://escuela.test/uploads/../../../../etc/passwd' },
+			body: { nombre: 'Alumno de Prueba', id_grupo: 3, foto_url: 'https://escuela.test/uploads/../../../../etc/passwd' },
 		});
 		assert.equal(res.status, 201, res.text);
 		const crear = bd.consultas.find(c => c.sql.startsWith('CALL sp_crear_alumno'));
@@ -65,7 +65,7 @@ describe('foto_url fuera de los esquemas de alumno', () => {
 		});
 		assert.equal(res.status, 200, res.text);
 		const actualizar = bd.consultas.find(c => c.sql.startsWith('CALL sp_actualizar_alumno'));
-		assert.deepEqual(actualizar.params, ['7', 'Otro nombre', '1A', null]);
+		assert.deepEqual(actualizar.params, ['7', 'Otro nombre', 3, null]);
 		assert.ok(!bd.consultas.some(c => c.params.includes('http://169.254.169.254/opc/v1/instance/')));
 	});
 });

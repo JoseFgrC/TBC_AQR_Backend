@@ -8,12 +8,13 @@
 #   1. npm ci --omit=dev y comprueba que bcrypt y sharp cargan y funcionan en ARM.
 #   2. Completa el .env con las mismas variables que .env.example: NODE_ENV, PORT, HOST=127.0.0.1,
 #      API_PREFIX, TRUST_PROXY=loopback, PUBLIC_URL y ALLOWED_ORIGINS con https://<dominio>,
-#      JWT_SECRET (openssl rand -base64 48) y, si faltan, DB_POOL_SIZE, JWT_EXPIRES_IN y
-#      TELEGRAM_POLLING; pide TELEGRAM_BOT_TOKEN (oculto) y SCHOOL_NAME. Las credenciales de MySQL
+#      JWT_SECRET y ALUMNO_QR_SECRET (openssl rand -base64 48) y, si faltan, DB_POOL_SIZE, JWT_EXPIRES_IN y
+#      TELEGRAM_POLLING; pide TELEGRAM_BOT_TOKEN (oculto). Las credenciales de MySQL
 #      las pone 02-mysql.sh.
 #   3. Crea uploads/ (solo el usuario ubuntu puede leerla y escribirla).
 #   4. Arranca con PM2 (ecosystem.config.cjs), lo guarda y configura el arranque automático.
-#   5. Comprueba http://127.0.0.1:3000/api/health y que el puerto 3000 solo escuche en 127.0.0.1.
+#   5. Comprueba http://127.0.0.1:<API_PORT>/api/health y que ese puerto solo escuche en 127.0.0.1
+#      (3000 por defecto; otra escuela lo define en instancia.env).
 # shellcheck source=deploy/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -51,7 +52,7 @@ env_tiene DB_PASSWORD || fallar "El .env no tiene DB_PASSWORD. Ejecuta antes dep
 asegurar_env
 
 env_set NODE_ENV production
-env_set PORT 3000
+env_set PORT "$API_PORT"
 env_set HOST 127.0.0.1
 env_set TRUST_PROXY loopback
 env_set API_PREFIX /api
@@ -61,6 +62,13 @@ env_set DB_USER "$DB_APP_USER"
 env_set_si_falta DB_POOL_SIZE 10
 env_set_si_falta JWT_EXPIRES_IN 8h
 env_set_si_falta TELEGRAM_POLLING true
+# Correo para recuperar la contraseña (opcional): se crean vacías si faltan y se llenan a mano
+# (deploy/README.md, "Correo"). Vacías = la opción de correo no aparece.
+env_set_si_falta SMTP_HOST ''
+env_set_si_falta SMTP_PORT ''
+env_set_si_falta SMTP_USER ''
+env_set_si_falta SMTP_PASS ''
+env_set_si_falta SMTP_FROM ''
 # El dominio no es secreto: se actualiza en cada ejecución por si cambió.
 env_set PUBLIC_URL "https://$DOMINIO"
 env_set ALLOWED_ORIGINS "https://$DOMINIO"
@@ -80,6 +88,20 @@ else
 	ok "JWT_SECRET generado con openssl rand -base64 48."
 fi
 unset SECRETO_ACTUAL
+
+# Firma del QR del celular del alumno (portal). Distinto de JWT_SECRET; cambiarlo solo invalida los QR
+# que están en pantalla (duran 30 s), no las sesiones.
+QR_ACTUAL="$(env_get ALUMNO_QR_SECRET)"
+if [[ ${#QR_ACTUAL} -ge 32 ]]; then
+	ok "ALUMNO_QR_SECRET ya existe: se conserva."
+else
+	SECRETO="$(openssl rand -base64 48 | tr -d '\n')"
+	[[ ${#SECRETO} -ge 60 ]] || fallar "openssl no generó el ALUMNO_QR_SECRET."
+	env_set ALUMNO_QR_SECRET "$SECRETO"
+	unset SECRETO
+	ok "ALUMNO_QR_SECRET generado con openssl rand -base64 48."
+fi
+unset QR_ACTUAL
 
 if env_tiene TELEGRAM_BOT_TOKEN; then
 	ok "TELEGRAM_BOT_TOKEN ya existe: se conserva."
@@ -107,17 +129,7 @@ else
 	unset TOKEN_BOT RESPUESTA
 fi
 
-if env_tiene SCHOOL_NAME; then
-	ok "SCHOOL_NAME ya existe: $(env_get SCHOOL_NAME)"
-else
-	info "Nombre de la escuela (aparece en las credenciales y en los avisos de Telegram)."
-	read -rp '    SCHOOL_NAME: ' NOMBRE_ESCUELA
-	[[ -n $NOMBRE_ESCUELA ]] || fallar "El nombre de la escuela no puede ir vacío."
-	# Entre comillas simples: dotenv lo toma literal (con '#', acentos o espacios). Sin comillas simples dentro.
-	NOMBRE_ESCUELA="${NOMBRE_ESCUELA//\'/’}"
-	env_set SCHOOL_NAME "'$NOMBRE_ESCUELA'"
-	unset NOMBRE_ESCUELA
-fi
+# El nombre de la escuela ya no va en el .env: se edita en el panel (Datos de la escuela).
 
 chmod 600 "$ENV_FILE"
 [[ "$(stat -c '%a %U' "$ENV_FILE")" == "600 $(id -un)" ]] || fallar "El .env debe ser 600 y de $(id -un)."
@@ -132,7 +144,7 @@ ok "$BACKEND_DIR/uploads (700, de $(id -un)). Nginx no la lee directo: las fotos
 
 # ---------------------------------------------------------------------------
 paso "4/6 PM2"
-(cd "$BACKEND_DIR" && pm2 startOrReload ecosystem.config.cjs --update-env)
+(cd "$BACKEND_DIR" && PM2_APP="$PM2_APP" pm2 startOrReload ecosystem.config.cjs --update-env)
 pm2 save >/dev/null
 ok "PM2 corriendo '$PM2_APP' y lista guardada (pm2 save)."
 
@@ -156,23 +168,22 @@ fi
 # ---------------------------------------------------------------------------
 paso "5/6 Health check"
 esperar_health
-ESCUCHA_3000="$(ss -ltnH 'sport = :3000' | awk '{ print $4 }')"
-if grep -vqE '^(127\.0\.0\.1|\[::1\]):3000$' <<<"$ESCUCHA_3000"; then
-	ss -ltn 'sport = :3000' >&2
-	fallar "El puerto 3000 escucha en una interfaz pública. Debe ser solo 127.0.0.1 (HOST=127.0.0.1 en el .env)."
+ESCUCHA_API="$(ss -ltnH "sport = :$API_PORT" | awk '{ print $4 }')"
+if grep -vqE "^(127\\.0\\.0\\.1|\\[::1\\]):$API_PORT\$" <<<"$ESCUCHA_API"; then
+	ss -ltn "sport = :$API_PORT" >&2
+	fallar "El puerto $API_PORT escucha en una interfaz pública. Debe ser solo 127.0.0.1 (HOST=127.0.0.1 en el .env)."
 fi
-ok "El puerto 3000 solo escucha en 127.0.0.1."
+ok "El puerto $API_PORT solo escucha en 127.0.0.1."
 
 # ---------------------------------------------------------------------------
 paso "6/6 Listo"
 cat <<TXT
 
-    Crear la cuenta de la DIRECTORA (una sola vez). Para que la contraseña no quede en el
-    historial de bash ni en pantalla, escríbela con read -s:
+    Crear la cuenta de la DIRECTORA (una sola vez). El script pide la contraseña dos veces
+    sin mostrarla (no queda en el historial de bash):
 
       cd $BACKEND_DIR
-      read -rsp 'Contraseña: ' P; echo
-      npm run crear-admin -- "Nombre de la Directora" correo@escuela.com "\$P"; unset P
+      npm run crear-admin -- "Nombre de la Directora" correo@escuela.com
 
     Las cuentas del personal de entrada (rol escaner) se crean después desde el panel.
 

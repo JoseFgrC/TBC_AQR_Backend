@@ -90,13 +90,14 @@ export const conectarBd = () => mysql.createConnection({
 export const prepararDirectora = async bd => {
 	const password = nuevaPassword();
 	const [[existe]] = await bd.query('SELECT id FROM admins WHERE email = ?', [DIRECTORA.email]);
-	const script = existe ? ['scripts/restablecer-password.js', DIRECTORA.email, password] : ['scripts/crear-admin.js', DIRECTORA.nombre, DIRECTORA.email, password];
+	const script = existe ? ['scripts/restablecer-password.js', DIRECTORA.email] : ['scripts/crear-admin.js', DIRECTORA.nombre, DIRECTORA.email];
 	if (existe) {
 		// Cada corrida empieza con la directora demo sin Telegram, para capturar la vinculación.
 		await bd.query('UPDATE admins SET telegram_chat_id = NULL, telegram_vinculado_en = NULL WHERE id = ?', [existe.id]);
 		await bd.query('DELETE FROM admin_codigos WHERE id_admin = ?', [existe.id]);
 	}
-	execFileSync(process.execPath, script, { cwd: BACKEND_DIR, stdio: 'pipe', env: { ...process.env, TELEGRAM_BOT_TOKEN: '' } });
+	// La contraseña va por la entrada estándar (los scripts ya no la aceptan como argumento).
+	execFileSync(process.execPath, script, { cwd: BACKEND_DIR, input: `${password}\n`, stdio: 'pipe', env: { ...process.env, TELEGRAM_BOT_TOKEN: '' } });
 	return password;
 };
 
@@ -157,6 +158,14 @@ export const cargarAsistencias = async (bd, alumnos, escanerId, hoy) => {
 	return filas.length;
 };
 
+// "1°A" -> id del grupo en el catálogo (lo crea si no existe; si ya existe, lo reutiliza).
+export const asegurarGrupo = async (api, nombre) => {
+	const existente = (await api('GET', '/grupos')).find(grupo => grupo.nombre === nombre);
+	if (existente) return existente.id;
+	const [, grado, letra] = nombre.match(/^(\d)°([A-Z]?)$/);
+	return (await api('POST', '/grupos', { body: { grado: Number(grado), letra } })).id;
+};
+
 export const cargarDatos = async ({ api, bd, backend, hoy }) => {
 	const tutores = [];
 	for (const tutor of TUTORES) tutores.push({ ...tutor, ...(await api('POST', '/padres', { body: { nombre: tutor.nombre, telefono: tutor.telefono ?? undefined } })) });
@@ -164,9 +173,10 @@ export const cargarDatos = async ({ api, bd, backend, hoy }) => {
 	const alumnos = [];
 	let n = 0;
 	for (const [grado, nombres] of Object.entries(GRUPOS)) {
+		const idGrupo = await asegurarGrupo(api, grado);
 		for (const nombre of nombres) {
 			const tutoresDe = tutores.flatMap(t => t.hijos.filter(([hijo]) => hijo === nombre).map(([, parentesco]) => ({ id_padre: t.id, parentesco })));
-			const creado = await api('POST', '/alumnos', { body: { nombre, grado, tutores: tutoresDe } });
+			const creado = await api('POST', '/alumnos', { body: { nombre, id_grupo: idGrupo, tutores: tutoresDe } });
 			// Una foto genérica (silueta) a 10 de los 11; uno se queda sin foto a propósito.
 			if (nombre !== 'Kevin Zamora Becerra') {
 				const form = new FormData();

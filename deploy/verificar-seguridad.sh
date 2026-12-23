@@ -393,7 +393,8 @@ puerto_abierto() {
 	elif command -v timeout >/dev/null; then timeout 6 bash -c "exec 3<>/dev/tcp/$DOMINIO/$1" >/dev/null 2>&1
 	else return 2; fi
 }
-for puerto in 3000 3306 33060; do
+# API_PORT: el puerto del backend de otra escuela (instancia.env); con varias, pásalos separados por espacio.
+for puerto in 3000 ${API_PORT:-} 3306 33060; do
 	if puerto_abierto "$puerto"; then falla "Puerto $puerto ABIERTO desde internet"
 	elif [[ $? == 2 ]]; then aviso "Sin nc ni timeout: no se pudo probar el puerto $puerto"
 	else ok "Puerto $puerto cerrado"; fi

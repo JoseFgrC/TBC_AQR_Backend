@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 // A1: un rechazo de Telegram al responder /start ya no tumba el proceso, y en grupos el bot calla.
 // Bot simulado: guarda el callback de onText y sendMessage falla como lo haría Telegram (429).
-const { default: TelegramService } = await import('../src/modules/notificaciones/telegram.service.js');
+const { default: TelegramService, reiniciarRitmo } = await import('../src/modules/notificaciones/telegram.service.js');
 const { default: PadresService } = await import('../src/modules/padres/padres.service.js');
 const { default: RecuperacionService } = await import('../src/modules/auth/recuperacion.service.js');
 const { logger } = await import('../src/utils/logger.js');
@@ -24,7 +24,7 @@ const fakeBot = {
 TelegramService.useBot(fakeBot);
 const { handleStart } = await import('../src/modules/notificaciones/telegram.bot.js');
 
-// Simula un mensaje entrante tal como lo entrega node-telegram-bot-api (sin manejar la promesa).
+// Simula un mensaje entrante como lo entrega el cliente al manejador de onText (sin manejar la promesa).
 const recibir = (text, type = 'private', chatId = 555) => {
 	for (const { regexp, callback } of fakeBot.listeners) {
 		const match = regexp.exec(text);
@@ -40,7 +40,8 @@ before(() => {
 	mock.method(logger, 'error', () => {});
 	mock.method(logger, 'info', () => {});
 });
-afterEach(() => { fakeBot.sent.length = 0; fakeBot.fail = true; rechazos.length = 0; });
+// reiniciarRitmo: cada prueba empieza sin turnos de envío pendientes (1 mensaje por segundo por chat).
+afterEach(() => { fakeBot.sent.length = 0; fakeBot.fail = true; rechazos.length = 0; reiniciarRitmo(); });
 
 describe('/start con Telegram rechazando las respuestas', () => {
 	test('el handler queda registrado en el bot', () => {
@@ -61,7 +62,8 @@ describe('/start con Telegram rechazando las respuestas', () => {
 			if (codigo === 'duplicado') throw Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' });
 			return null;
 		});
-		for (const codigo of ['valido', 'invalido', 'falla', 'duplicado']) recibir(`/start ${codigo}`);
+		// Cuatro tutores distintos (un chat cada uno): las respuestas no esperan el turno de 1 s por chat.
+		['valido', 'invalido', 'falla', 'duplicado'].forEach((codigo, i) => recibir(`/start ${codigo}`, 'private', 600 + i));
 		await esperar();
 		assert.equal(vincular.mock.callCount(), 4);
 		assert.equal(fakeBot.sent.length, 4);

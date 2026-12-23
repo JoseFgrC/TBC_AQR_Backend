@@ -5,7 +5,8 @@ import { generateAttendanceCsv } from './reporte.csv.js';
 import { success } from '../../utils/responses.js';
 import { contentDisposition } from '../../utils/content-disposition.js';
 
-export const scan = async (req, res) => success(res, await AsistenciasService.scan(req.validated.token, req.user.id), 'Asistencia registrada', 201);
+export const scan = async (req, res) => success(res, await AsistenciasService.scan(req.validated.token, req.user.id, { confirmarSalida: req.validated.confirmar_salida === true }), 'Asistencia registrada', 201);
+export const summary = async (req, res) => success(res, await AsistenciasService.daySummary(req.validated), 'Resumen del día');
 export const history = async (req, res) => success(res, await AsistenciasService.history(req.validated), 'Historial de asistencias');
 export const report = async (req, res) => success(res, await AsistenciasService.report(req.validated), 'Reporte de asistencia');
 

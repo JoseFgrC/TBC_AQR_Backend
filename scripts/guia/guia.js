@@ -1,5 +1,6 @@
 // Arma la guía de uso (HTML -> PDF carta con Playwright) a partir de las capturas de capturas.js.
-// Uso: node scripts/guia/guia.js   (GUIA_SALIDA = carpeta de capturas, GUIA_PDF = PDF de salida)
+// Uso: node scripts/guia/guia.js   (GUIA_SALIDA = carpeta de capturas, GUIA_PDF = PDF de salida,
+// GUIA_ESCUELA = nombre de la escuela para la portada)
 // Dos pasadas: la primera ubica en qué página cae cada sección (pdftotext) y la segunda escribe esos
 // números en el índice.
 import 'dotenv/config';
@@ -16,7 +17,8 @@ verificarEntorno({ escribe: false });
 const { chromium } = await import(process.env.PLAYWRIGHT_PATH || 'playwright');
 const CAPTURAS = process.env.GUIA_SALIDA || path.join(os.homedir(), 'Descargas', 'guia-capturas');
 const PDF = process.env.GUIA_PDF || path.join(os.homedir(), 'Descargas', 'Guia_Sistema_Asistencias_TBC_AQR.pdf');
-const ESCUELA = process.env.SCHOOL_NAME || 'la escuela';
+// Nombre de la escuela: GUIA_ESCUELA (la guía no consulta la BD) o un texto genérico.
+const ESCUELA = process.env.GUIA_ESCUELA || 'la escuela';
 const BOT = process.env.GUIA_BOT_USERNAME || 'AsistenciaEscuela_bot';
 
 const manifiesto = JSON.parse(await fs.readFile(path.join(CAPTURAS, 'capturas.json'), 'utf8'));
@@ -158,7 +160,7 @@ ${nota('Un día marcado como <b>sin clases</b> no cuenta como falta para nadie e
 <h3>3.3 Dar de alta alumnos</h3>
 ${pasos(
 	'Entra a <b>Alumnos</b> y toca <b>Nuevo alumno</b>.',
-	'Escribe el <b>nombre completo</b> y el <b>grado y grupo</b> (por ejemplo <i>1°A</i>). Escríbelo siempre igual en todos los alumnos del grupo: así se agrupan en los reportes y al imprimir.',
+	'Escribe el <b>nombre completo</b> y elige su <b>grupo</b> de la lista (por ejemplo <i>1°A</i>). Si el grupo no aparece, créalo primero en <b>Grupos</b> (o con <i>¿No está? Crear grupo</i>).',
 	'Toca <b>Guardar</b>. Se abre la ficha del alumno.',
 )}
 <div class="dos">${img('10-alumnos-lista', 'Lista de alumnos con buscador y filtros.')}${img('11-alumnos-alta', 'Alta de un alumno.')}</div>
@@ -283,8 +285,8 @@ ${h2('reportes')}
 <h3>6.1 Consultar</h3>
 ${pasos(
 	'Entra a <b>Asistencias</b>.',
-	'En <b>Retardos y faltas</b> elige las fechas (por omisión, el mes actual), el grado y, si quieres, un solo alumno. Toca <b>Consultar</b>.',
-	'Arriba ves el resumen; abajo, cada alumno con sus asistencias, faltas, retardos y salidas anticipadas. Puedes ordenar por más faltas, más retardos, nombre o grado.',
+	'En <b>Retardos y faltas</b> elige las fechas (por omisión, el mes actual), el grupo y, si quieres, un solo alumno. Toca <b>Consultar</b>.',
+	'Arriba ves el resumen; abajo, cada alumno con sus asistencias, faltas, retardos y salidas anticipadas. Puedes ordenar por más faltas, más retardos, nombre o grupo.',
 	'En <b>Historial</b> ves cada entrada y salida, día por día.',
 )}
 ${img('61-asistencias-reporte', 'Reporte de retardos y faltas.')}
@@ -322,8 +324,8 @@ ${chats(mensaje(/código para recuperar/), mensaje(/Se cambió tu contraseña/))
 <h3>7.2 Directora SIN Telegram vinculado</h3>
 <p>Por seguridad, el sistema no manda códigos por correo. Si no tenías tu Telegram vinculado, <b>la contraseña solo se puede cambiar desde el servidor</b>. Pídele a la persona que administra el servidor que entre por SSH y ejecute:</p>
 <pre>cd /home/ubuntu/TBC_AQR_Backend
-npm run restablecer-password -- correo@escuela.com "ContraseñaNueva"</pre>
-<p>Cambia <i>correo@escuela.com</i> por tu correo y <i>ContraseñaNueva</i> por la nueva (mínimo 8 caracteres). El comando cierra las sesiones abiertas de esa cuenta y, si estaba desactivada, la vuelve a activar. Al entrar, cámbiala desde <b>Cuentas › Cambiar mi contraseña</b> por una que solo tú conozcas.</p>
+npm run restablecer-password -- correo@escuela.com</pre>
+<p>Cambia <i>correo@escuela.com</i> por tu correo. El comando pide la contraseña nueva dos veces sin mostrarla (mínimo 8 caracteres). El comando cierra las sesiones abiertas de esa cuenta y, si estaba desactivada, la vuelve a activar. Al entrar, cámbiala desde <b>Cuentas › Cambiar mi contraseña</b> por una que solo tú conozcas.</p>
 <h3>7.3 Personal de entrada</h3>
 <p>El personal de entrada no puede recuperar su contraseña solo. La directora entra a <b>Cuentas</b>, abre la cuenta de esa persona, escribe una contraseña nueva en <b>Restablecer contraseña</b> y se la entrega. Sus sesiones abiertas se cierran.</p>
 <h3>7.4 Recomendación</h3>

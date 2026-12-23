@@ -7,7 +7,7 @@ const INTERVAL_MS = 60_000;
 // Intentos (uno por minuto) cuando TODOS los envíos de un alumno fallan por un error temporal
 // de Telegram (red, 429, 5xx). Después se deja de intentar ese día (AUDITORIA.md, M5).
 export const MAX_TEMPORARY_ATTEMPTS = 5;
-let running = false;
+let enCurso = null; // la vuelta que se está ejecutando (no se solapan)
 let timer = null;
 
 // Intentos fallidos por alumno y día ('id:fecha' -> n). En memoria: un reinicio da otra tanda de
@@ -60,16 +60,11 @@ export const sendAbsenceNotices = async () => {
 	return { alumnos: alumnos.length, avisos };
 };
 
-const tick = async () => {
-	if (running) return;
-	running = true;
-	try {
-		await sendAbsenceNotices();
-	} catch (error) {
-		logger.error('Aviso "no llegó"', error.code ?? error.message);
-	} finally {
-		running = false;
-	}
+const tick = () => {
+	enCurso ??= sendAbsenceNotices()
+		.catch(error => logger.error('Aviso "no llegó"', error.code ?? error.message))
+		.finally(() => { enCurso = null; });
+	return enCurso;
 };
 
 export const startAbsenceScheduler = () => {
@@ -78,7 +73,10 @@ export const startAbsenceScheduler = () => {
 	return timer;
 };
 
-export const stopAbsenceScheduler = () => {
+// Para el apagado: no programa más vueltas y espera la que esté en curso (así no se cierra el pool
+// de MySQL a la mitad de una reserva en avisos_falta).
+export const stopAbsenceScheduler = async () => {
 	if (timer) clearInterval(timer);
 	timer = null;
+	await enCurso;
 };

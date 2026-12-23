@@ -27,6 +27,24 @@ export const validateJwtSecret = value => {
 	return secret;
 };
 
+// ALUMNO_QR_SECRET firma el QR del celular del alumno (cambia cada 30 s). Es opcional: sin él, el portal
+// muestra "usa tu credencial impresa" y el escáner rechaza esos QR. Si se define, 32+ caracteres y
+// distinto de JWT_SECRET (cada secreto protege una cosa; filtrar uno no compromete el otro).
+export const validateQrSecret = (value, jwtSecret) => {
+	const secret = typeof value === 'string' ? value.trim() : '';
+	if (!secret) return null;
+	const problem = secret.length < JWT_SECRET_MIN_LENGTH ? `tiene ${secret.length} caracteres (mínimo ${JWT_SECRET_MIN_LENGTH})`
+		: secret === jwtSecret ? 'es igual a JWT_SECRET'
+		: null;
+	if (problem) {
+		throw new Error(`ALUMNO_QR_SECRET ${problem}. Genéralo con:  openssl rand -base64 48  `
+			+ 'y ponlo en el .env como ALUMNO_QR_SECRET=<valor> (o déjalo vacío para desactivar el QR del celular).');
+	}
+	return secret;
+};
+
+const jwtSecret = validateJwtSecret(process.env.JWT_SECRET);
+
 export const env = {
 	nodeEnv: process.env.NODE_ENV || 'development',
 	port: Number(process.env.PORT || 3000),
@@ -36,7 +54,6 @@ export const env = {
 	apiPrefix: process.env.API_PREFIX || '/api',
 	// URL con la que el navegador llega a este servidor; se usa para las fotos guardadas en disco.
 	publicUrl: (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, ''),
-	schoolName: process.env.SCHOOL_NAME || 'Escuela',
 	db: {
 		host: process.env.DB_HOST || '127.0.0.1',
 		port: Number(process.env.DB_PORT || 3306),
@@ -44,7 +61,8 @@ export const env = {
 		password: process.env.DB_PASSWORD || '',
 		database: process.env.DB_NAME || 'TBC_AQR',
 	},
-	jwtSecret: validateJwtSecret(process.env.JWT_SECRET),
+	jwtSecret,
+	alumnoQrSecret: validateQrSecret(process.env.ALUMNO_QR_SECRET, jwtSecret),
 	jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
 	corsOrigins: split(process.env.ALLOWED_ORIGINS, 'http://localhost:5173'),
 	trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
@@ -52,6 +70,14 @@ export const env = {
 		cloudName: process.env.CLOUDINARY_CLOUD_NAME,
 		apiKey: process.env.CLOUDINARY_API_KEY,
 		apiSecret: process.env.CLOUDINARY_API_SECRET,
+	},
+	// Correo para recuperar la contraseña. Sin SMTP_HOST o SMTP_FROM la opción no aparece.
+	smtp: {
+		host: process.env.SMTP_HOST || '',
+		port: Number(process.env.SMTP_PORT || 587),
+		user: process.env.SMTP_USER || '',
+		pass: process.env.SMTP_PASS || '',
+		from: process.env.SMTP_FROM || '',
 	},
 	telegram: {
 		botToken: process.env.TELEGRAM_BOT_TOKEN,

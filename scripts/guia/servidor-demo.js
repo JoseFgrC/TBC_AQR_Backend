@@ -12,7 +12,7 @@
 //     {"avisosFalta": true}                         corre una vez el aviso de "no llegó"
 process.env.TELEGRAM_BOT_TOKEN = '';
 process.env.TELEGRAM_POLLING = 'false';
-// Después de fijar esas dos: dotenv llena el resto (BD, JWT_SECRET, SCHOOL_NAME) sin tocarlas.
+// Después de fijar esas dos: dotenv llena el resto (BD y JWT_SECRET) sin tocarlas.
 await import('dotenv/config');
 const { verificarEntorno } = await import('./seguridad.js');
 verificarEntorno({ escribe: true });

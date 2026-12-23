@@ -5,13 +5,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 process.env.JWT_SECRET ||= 'muestras-sin-uso-0123456789-0123456789';
-process.env.SCHOOL_NAME ||= 'Telebachillerato Comunitario Núm. 123 "San José"';
 
 const { db } = await import('../src/config/db.js');
+// Nombre de escuela de muestra (sin MySQL): se fija en la caché de los datos de la escuela.
+const { default: EscuelaService } = await import('../src/modules/escuela/escuela.service.js');
+EscuelaService.usar({ nombre: 'Telebachillerato Comunitario Núm. 123 "San José"', nombre_corto: 'TBC 123 San José' });
 const { buildReport, reportFilename } = await import('../src/modules/asistencias/reporte.service.js');
 const { generateAttendancePdf } = await import('../src/modules/asistencias/reporte.pdf.js');
 const { generateAttendanceCsv } = await import('../src/modules/asistencias/reporte.csv.js');
-const { simularGrupo, responderReporte } = await import('../test/reporte-simulado.js');
+const { GRUPOS, simularGrupo, responderReporte } = await import('../test/reporte-simulado.js');
 
 // Ninguna consulta llega a MySQL: db.query responde con los datos simulados.
 const grupo = simularGrupo({ total: 25, grado: '1°A', desde: '2026-10-01', hasta: '2026-10-31' });
@@ -22,7 +24,8 @@ await fs.mkdir(OUT, { recursive: true });
 const opciones = { today: '2026-11-14', now: new Date(2026, 10, 14, 10, 30) };
 const firmante = 'Mtra. Laura Patricia Gómez Ruiz';
 
-const grupal = await buildReport({ desde: '2026-10-01', hasta: '2026-10-31', grado: '1°A' }, opciones);
+// El grupo va por id del catálogo (2026-12-22); en los datos simulados 1°A es el id 1.
+const grupal = await buildReport({ desde: '2026-10-01', hasta: '2026-10-31', id_grupo: GRUPOS['1°A'] }, opciones);
 const individual = await buildReport({ desde: '2026-10-01', hasta: '2026-10-31', alumnoId: grupal.alumnos.find(a => a.bajo).id }, opciones);
 
 const archivos = [

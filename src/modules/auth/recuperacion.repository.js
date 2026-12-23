@@ -1,11 +1,17 @@
 import { db } from '../../config/db.js';
 
-// SQL de la recuperación por Telegram. Los vencimientos se calculan con NOW() de MySQL,
+// SQL de la recuperación de la contraseña (Telegram o correo). Los vencimientos se calculan con NOW() de MySQL,
 // igual que los enlaces de los padres. recuperacion.service.js recibe este objeto (o uno falso en pruebas).
-const CUENTA = 'SELECT id, nombre, rol, activo, telegram_chat_id FROM admins';
+const CUENTA = 'SELECT id, nombre, email, rol, activo, telegram_chat_id FROM admins';
 
 export const recuperacionRepository = {
-	// Solo directoras activas: las cuentas de escáner las restablece la directora.
+	// Por correo puede recuperar cualquier cuenta activa (el código llega al correo de la cuenta).
+	async findActiveByEmail(email) {
+		const [rows] = await db.query(`${CUENTA} WHERE email = ? AND activo = TRUE LIMIT 1`, [email]);
+		return rows[0] ?? null;
+	},
+
+	// Por Telegram, solo directoras activas: las cuentas de escáner no vinculan Telegram.
 	async findDirectoraByEmail(email) {
 		const [rows] = await db.query(`${CUENTA} WHERE email = ? AND rol = 'directora' AND activo = TRUE LIMIT 1`, [email]);
 		return rows[0] ?? null;
@@ -83,7 +89,7 @@ export const recuperacionRepository = {
 		await db.query('UPDATE admins SET telegram_chat_id = NULL, telegram_vinculado_en = NULL WHERE id = ?', [idAdmin]);
 	},
 
-	// Marca password_cambiado_en: authenticate rechaza los tokens emitidos antes (cierra sesiones).
+	// Marca password_cambiado_en y sube token_version: authenticate rechaza los tokens anteriores.
 	async changePassword(idAdmin, passwordHash) {
 		await db.query('CALL sp_cambiar_password_admin(?, ?)', [idAdmin, passwordHash]);
 	},

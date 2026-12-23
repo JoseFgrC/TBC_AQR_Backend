@@ -12,15 +12,21 @@ const tutoresField = (value, errors) => {
 };
 
 // Sin foto_url: la foto solo entra por POST /alumnos/:id/foto (AUDITORIA.md, M1).
+// El grupo se elige del catálogo (id_grupo de un grupo activo); ya no se escribe como texto.
 export const createAlumnoSchema = objectSchema({
 	nombre: stringField('nombre', { max: 150 }),
-	grado: stringField('grado', { required: false, max: 20 }),
+	id_grupo: intField('id_grupo'),
 	tutores: tutoresField,
 });
 
+// El nombre es opcional al editar, pero si viene no puede quedar vacío.
+const nombreOpcional = (value, errors) => {
+	if (value !== undefined) stringField('nombre', { max: 150 })(value, errors);
+};
+
 export const updateAlumnoSchema = objectSchema({
-	nombre: stringField('nombre', { required: false, max: 150 }),
-	grado: stringField('grado', { required: false, max: 20 }),
+	nombre: nombreOpcional,
+	id_grupo: intField('id_grupo', { required: false }),
 	activo: booleanField('activo', { required: false }),
 });
 

@@ -13,6 +13,8 @@ export class AppError extends Error {
 	}
 }
 
+export const BD_DESACTUALIZADA = 'El sistema necesita una actualización de la base de datos. Avisa a quien administra el sistema.';
+
 // Traduce errores de MySQL conocidos (SIGNAL de los procedimientos, duplicados, FKs) a respuestas 4xx.
 const fromDatabase = error => {
 	if (error.sqlState === '45000') return new AppError(error.sqlMessage, 400);
@@ -23,6 +25,11 @@ const fromDatabase = error => {
 	if (error.type === 'entity.too.large') return new AppError('El cuerpo de la petición es demasiado grande', 413);
 	if (error.type === 'encoding.unsupported') return new AppError('No se aceptan cuerpos comprimidos', 415);
 	if (error.type === 'entity.parse.failed') return new AppError('El cuerpo no es JSON válido', 400);
+	// La BD no tiene un procedimiento, tabla o columna que el código usa: falta aplicar una migración.
+	if (['ER_SP_DOES_NOT_EXIST', 'ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(error.code)) {
+		logger.error(`Falta aplicar migraciones de database/migraciones/ (MySQL ${error.code}). Corre deploy/actualizar.sh o aplica la migración pendiente.`);
+		return new AppError(BD_DESACTUALIZADA, 503);
+	}
 	if (error.name === 'MulterError') return new AppError(error.code === 'LIMIT_FILE_SIZE' ? 'La imagen supera 5 MB' : error.message, 400);
 	return error;
 };

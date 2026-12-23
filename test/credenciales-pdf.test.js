@@ -11,9 +11,11 @@ import sharp from 'sharp';
 // El PDF de credenciales, sin MySQL: datos falsos directo a generateCredentialsPdf.
 // La lectura del QR rasteriza el PDF con pdftoppm (poppler-utils) como lo haría una impresora y
 // lo decodifica con jsQR; si pdftoppm no está instalado, esas pruebas se omiten.
-process.env.SCHOOL_NAME = 'Telebachillerato Comunitario Núm. 123 "San José"';
 const pdf = await import('../src/modules/credenciales/pdf.service.js');
 const { createQrToken } = await import('../src/utils/qr-token.js');
+// El nombre de la escuela sale de la tabla escuela; aquí se fija sin MySQL.
+const { default: EscuelaService } = await import('../src/modules/escuela/escuela.service.js');
+EscuelaService.usar({ nombre: 'Telebachillerato Comunitario Núm. 123 "San José"', nombre_corto: 'TBC 123' });
 const { generateCredentialsPdf, CARD_W, CARD_H, ORIGIN_X, ORIGIN_Y, COLS, ROWS, QR_SIZE, QR_QUIET } = pdf;
 
 const hasTool = name => { try { execFileSync(name, ['-v'], { stdio: 'ignore' }); return true; } catch { return false; } };

@@ -85,7 +85,7 @@ describe('validación de fechas y filtros', () => {
 		'desde posterior a hasta': 'desde=2026-11-10&hasta=2026-11-01',
 		'más de un ciclo escolar (366 días)': 'desde=2025-08-01&hasta=2026-08-15',
 		'alumnoId no numérico': `${OCTUBRE}&alumnoId=abc`,
-		'grado de más de 20 caracteres': `${OCTUBRE}&grado=${'x'.repeat(21)}`,
+		'id_grupo no numérico': `${OCTUBRE}&id_grupo=1A`,
 	};
 	for (const [nombre, query] of Object.entries(casos)) {
 		for (const formato of ['pdf', 'csv']) {
@@ -129,7 +129,7 @@ describe('CSV', () => {
 	test('UTF-8 con BOM, encabezados en español, orden alfabético y nombre con grupo y fechas', async () => {
 		const grupo = simularGrupo({ total: 25, grado: '1°A' });
 		usarBd(grupo);
-		const res = await pedirBuffer(`/api/asistencias/reporte/csv?${OCTUBRE}&grado=${encodeURIComponent('1°A')}`);
+		const res = await pedirBuffer(`/api/asistencias/reporte/csv?${OCTUBRE}&id_grupo=1`);
 		assert.equal(res.status, 200);
 		assert.equal(res.headers['content-type'], 'text/csv; charset=utf-8');
 		assert.deepEqual([...res.buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'debe empezar con BOM');
@@ -152,7 +152,7 @@ describe('CSV', () => {
 		assert.match(res.text, /^﻿No\.,Nombre,Grupo,Asistencias/);
 		assert.match(res.text, /,2°B,/);
 		usarBd(simularGrupo({ total: 3, grado: '2°B' }));
-		const vacio = await pedir(`/api/asistencias/reporte/csv?${OCTUBRE}&grado=3C`);
+		const vacio = await pedir(`/api/asistencias/reporte/csv?${OCTUBRE}&id_grupo=3`);
 		assert.equal(vacio.text.split('\r\n').filter(Boolean).length, 1);
 	});
 
@@ -169,7 +169,7 @@ describe('CSV', () => {
 describe('PDF', () => {
 	test('responde application/pdf con nombre por grupo (codificación segura de B1)', async () => {
 		usarBd(simularGrupo({ total: 3, grado: '1°A' }));
-		const res = await pedir(`/api/asistencias/reporte/pdf?${OCTUBRE}&grado=${encodeURIComponent('1°A')}`);
+		const res = await pedir(`/api/asistencias/reporte/pdf?${OCTUBRE}&id_grupo=1`);
 		assert.equal(res.status, 200);
 		assert.equal(res.headers['content-type'], 'application/pdf');
 		assert.match(res.headers['content-disposition'], /^attachment; filename\*=UTF-8''reporte-asistencia-1A-2026-10-01-al-2026-10-31\.pdf; filename="reporte-asistencia-1A-2026-10-01-al-2026-10-31\.pdf"$/);
@@ -195,7 +195,7 @@ describe('PDF', () => {
 
 	describe('contenido (pdftotext)', { skip: !POPPLER && 'pdftotext no instalado' }, () => {
 		test('0 alumnos: encabezado, aviso de tabla vacía y pie', async () => {
-			const text = await pdfText(await pdfDe(simularGrupo({ total: 0 }), { desde: '2026-10-01', hasta: '2026-10-31', grado: '1°A' }));
+			const text = await pdfText(await pdfDe(simularGrupo({ total: 0 }), { desde: '2026-10-01', hasta: '2026-10-31', id_grupo: 1 }));
 			for (const esperado of ['Reporte de asistencia', '1 al 31 de octubre de 2026', '1°A', '14 de noviembre de 2026', 'No hay alumnos activos', 'Página 1 de 1', 'Directora de Prueba']) {
 				assert.ok(text.includes(esperado), `falta "${esperado}"`);
 			}

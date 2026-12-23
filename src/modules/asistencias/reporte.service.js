@@ -1,6 +1,7 @@
 import { db } from '../../config/db.js';
 import { AppError } from '../../middlewares/error.middlewares.js';
 import { hoy } from '../horarios/horarios.service.js';
+import GruposService from '../grupos/grupos.service.js';
 
 // Datos del reporte descargable (PDF y CSV). Solo lee: sp_reporte_asistencia, sp_historial_asistencias
 // y los días con clases del periodo con las mismas reglas que el SP (fn_motivo_sin_clases).
@@ -39,9 +40,11 @@ const CLASS_DAYS_SQL = `
 	       + INTERVAL (SELECT tolerancia_minutos FROM configuracion WHERE id = 1) MINUTE)
 	ORDER BY fecha`;
 
+// "Elena Paz (baja)" en los PDF y CSV.
+export const nombreConBaja = alumno => `${alumno.nombre}${alumno.baja ? ' (baja)' : ''}`;
+
 export const porcentaje = (parte, total) => (n(total) ? Math.round((n(parte) / n(total)) * 1000) / 10 : null);
 
-const sameGrado = (row, grado) => String(row.grado ?? '').trim() === grado.trim();
 const byNombre = (a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { sensitivity: 'base' }) || a.id - b.id;
 
 export const toAlumnoRow = row => {
@@ -55,6 +58,8 @@ export const toAlumnoRow = row => {
 		retardos: n(row.retardos),
 		salidas_anticipadas: n(row.salidas_anticipadas),
 		fechas_falta: String(row.fechas_falta || '').split(/[,\s]+/).filter(Boolean),
+		// Dado de baja: sus registros se conservan y sus días de clase terminan el día de la baja.
+		baja: Number(row.activo) === 0,
 	};
 	alumno.porcentaje = porcentaje(alumno.asistencias, alumno.dias_clase);
 	alumno.bajo = alumno.porcentaje !== null && alumno.porcentaje < UMBRAL_ASISTENCIA;
@@ -96,18 +101,20 @@ export const buildDetail = (alumno, classDays, registros) => {
 	});
 };
 
-// { desde, hasta, alumnoId?, grado? } -> todo lo que necesitan el PDF y el CSV.
+// { desde, hasta, alumnoId?, id_grupo? } -> todo lo que necesitan el PDF y el CSV.
+// grado: nombre del grupo ("1°A") para el encabezado y el nombre del archivo.
 export const buildReport = async (filters, { today = hoy(), now = new Date() } = {}) => {
 	const { desde, hasta } = resolveRange(filters, today);
 	const alumnoId = filters.alumnoId ? Number(filters.alumnoId) : null;
-	const grado = filters.grado?.trim() || null;
+	const idGrupo = filters.id_grupo ? Number(filters.id_grupo) : null;
+	const grado = await GruposService.nombre(idGrupo);
 
 	const [result] = await db.query('CALL sp_reporte_asistencia(?, ?, ?)', [desde, hasta, alumnoId]);
 	const [classRows] = await db.query(CLASS_DAYS_SQL, [desde, hasta]);
 	const classDays = classRows.map(row => row.fecha);
 
-	const alumnos = result[0].filter(row => !grado || sameGrado(row, grado)).map(toAlumnoRow).sort(byNombre);
-	if (alumnoId && !alumnos.length && !grado) throw new AppError('Alumno no encontrado o dado de baja', 404);
+	const alumnos = result[0].filter(row => !idGrupo || Number(row.id_grupo) === idGrupo).map(toAlumnoRow).sort(byNombre);
+	if (alumnoId && !alumnos.length && !idGrupo) throw new AppError('Alumno no encontrado o dado de baja', 404);
 
 	let detalle = null;
 	if (alumnoId && alumnos.length === 1) {

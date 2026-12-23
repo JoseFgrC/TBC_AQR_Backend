@@ -1,6 +1,10 @@
 import PDFDocument from 'pdfkit';
 import { env } from '../../config/env.js';
-import { UMBRAL_ASISTENCIA } from './reporte.service.js';
+import EscuelaService from '../escuela/escuela.service.js';
+import { nombreConBaja, UMBRAL_ASISTENCIA } from './reporte.service.js';
+
+// Nombre de la escuela (tabla escuela). Cada generador llama antes a EscuelaService.datos().
+const escuela = () => EscuelaService.actual().nombre;
 
 // Reporte de asistencia en hoja carta, para la directora y para entregar a supervisión.
 const PAGE_W = 612;
@@ -42,14 +46,14 @@ const shortDate = iso => {
 	const weekday = DIAS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
 	return `${weekday} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
 };
-const generatedText = date => {
+export const generatedText = date => {
 	const pad = value => String(value).padStart(2, '0');
 	return `${date.getDate()} de ${MESES[date.getMonth()]} de ${date.getFullYear()}, ${pad(date.getHours())}:${pad(date.getMinutes())} h`;
 };
 export const pctText = value => (value === null ? '—' : `${value.toFixed(1)} %`);
 
 // Recorta con "…" a un ancho dado (una sola línea).
-const fit = (doc, text, width) => {
+export const fit = (doc, text, width) => {
 	const value = String(text ?? '');
 	if (doc.widthOfString(value) <= width) return value;
 	let low = 0;
@@ -116,7 +120,7 @@ const drawTable = (doc, { columns, rows, title, rowFill, empty }) => {
 
 // ---------- Secciones ----------
 const drawHeader = (doc, report) => {
-	doc.font('Helvetica-Bold').fontSize(13).fillColor(C.primary).text(env.schoolName, MARGIN_X, TOP, { width: CONTENT_W, align: 'center' });
+	doc.font('Helvetica-Bold').fontSize(13).fillColor(C.primary).text(escuela(), MARGIN_X, TOP, { width: CONTENT_W, align: 'center' });
 	doc.font('Helvetica-Bold').fontSize(17).fillColor(C.text).text('Reporte de asistencia', { width: CONTENT_W, align: 'center' });
 	doc.moveDown(0.3);
 
@@ -179,7 +183,7 @@ const drawStudents = (doc, report) => {
 	const low = row => row.bajo;
 	const columns = [
 		{ label: 'No.', width: 26, align: 'right', value: (_row, i) => i + 1, style: () => ({ color: C.muted }) },
-		{ label: 'Nombre', value: row => row.nombre, style: row => (low(row) ? { bold: true } : {}) },
+		{ label: 'Nombre', value: nombreConBaja, style: row => (low(row) ? { bold: true } : {}) },
 		...(report.grado || report.alumno ? [] : [{ label: 'Grupo', width: 44, align: 'center', value: row => row.grado || '—' }]),
 		{ label: 'Asistencias', width: 58, align: 'center', value: row => row.asistencias },
 		{ label: 'Faltas', width: 46, align: 'center', value: row => row.faltas, style: row => (row.faltas ? { color: C.lowText } : {}) },
@@ -230,12 +234,12 @@ const drawFooters = (doc, firmante) => {
 };
 
 // report: resultado de buildReport. firmante: nombre de quien descarga (la directora).
-export const generateAttendancePdf = (report, { firmante } = {}) => new Promise((resolve, reject) => {
+const construir = (report, { firmante } = {}) => new Promise((resolve, reject) => {
 	const doc = new PDFDocument({
 		size: 'LETTER',
 		margins: { top: TOP, left: MARGIN_X, right: MARGIN_X, bottom: PAGE_H - FOOTER_TOP },
 		bufferPages: true,
-		info: { Title: `Reporte de asistencia ${report.desde} al ${report.hasta}`, Author: env.schoolName },
+		info: { Title: `Reporte de asistencia ${report.desde} al ${report.hasta}`, Author: escuela() },
 	});
 	const chunks = [];
 	doc.on('data', chunk => chunks.push(chunk));
@@ -248,3 +252,9 @@ export const generateAttendancePdf = (report, { firmante } = {}) => new Promise(
 	drawFooters(doc, firmante);
 	doc.end();
 });
+
+// Lee antes los datos de la escuela (su nombre va en el encabezado).
+export const generateAttendancePdf = async (report, opciones) => {
+	await EscuelaService.datos();
+	return construir(report, opciones);
+};

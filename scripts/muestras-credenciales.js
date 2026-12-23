@@ -9,9 +9,11 @@ const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'muestras-credenciales-'));
 process.env.UPLOADS_DIR = tmp;
 // pdf.service carga src/config/env.js, que exige JWT_SECRET; aquí no se firma nada.
 process.env.JWT_SECRET ||= 'muestras-sin-uso-0123456789-0123456789';
-process.env.SCHOOL_NAME ||= 'Telebachillerato Comunitario Núm. 123 "San José"';
 
 const { default: sharp } = await import('sharp');
+// Nombre de escuela de muestra (sin MySQL): se fija en la caché de los datos de la escuela.
+const { default: EscuelaService } = await import('../src/modules/escuela/escuela.service.js');
+EscuelaService.usar({ nombre: 'Telebachillerato Comunitario Núm. 123 "San José"', nombre_corto: 'TBC 123 San José' });
 const { generateCredentialsPdf } = await import('../src/modules/credenciales/pdf.service.js');
 const { createQrToken } = await import('../src/utils/qr-token.js');
 

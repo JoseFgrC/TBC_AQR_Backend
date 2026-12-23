@@ -7,7 +7,7 @@
 #   1. Comprueba que MySQL solo escucha en 127.0.0.1 (bind-address).
 #   2. Reinicia MySQL si arrancó con otra zona horaria y comprueba que NOW()/CURDATE() = `date`.
 #   3. Hace lo mismo que mysql_secure_installation, sin preguntas.
-#   4. Carga database/schema.sql SOLO si la base TBC_AQR no existe (nunca la recrea).
+#   4. Carga database/schema.sql SOLO si la base ($DB_NAME, TBC_AQR por defecto) no existe (nunca la recrea).
 #   5. Crea aqr_app@localhost con una contraseña generada por openssl y EXACTAMENTE:
 #      SELECT, INSERT, UPDATE, DELETE, EXECUTE, CREATE TEMPORARY TABLES ON TBC_AQR.*
 #      La contraseña se escribe solo en el .env del backend (chmod 600).
@@ -106,12 +106,16 @@ if existe_bd; then
 	ok "La base $DB_NAME ya existe: NO se vuelve a cargar schema.sql (sus datos se conservan)."
 else
 	info "La base $DB_NAME no existe: cargando database/schema.sql como root ..."
-	if ! sudo mysql --protocol=socket < "$BACKEND_DIR/database/schema.sql"; then
+	# schema.sql crea TBC_AQR; otra escuela (instancia.env) usa otro nombre: se cambia al cargarlo.
+	if ! sed -e "s/^CREATE DATABASE IF NOT EXISTS TBC_AQR /CREATE DATABASE IF NOT EXISTS $DB_NAME /" -e "s/^USE TBC_AQR;/USE $DB_NAME;/" \
+		"$BACKEND_DIR/database/schema.sql" | sudo mysql --protocol=socket; then
 		fallar "schema.sql falló a la mitad y la base pudo quedar incompleta. Como es nueva y no tiene datos,
    bórrala y vuelve a ejecutar este script:
      sudo mysql -e 'DROP DATABASE $DB_NAME'"
 	fi
 	ok "schema.sql cargado."
+	# La BD es nueva y trae todo schema.sql: sus migraciones ya están incluidas (asegurar_tabla_migraciones).
+	BD_RECIEN_CREADA=1
 fi
 read -r TABLAS RUTINAS < <(mysql_root -e "SELECT
 	(SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DB_NAME' AND TABLE_TYPE = 'BASE TABLE'),

@@ -12,6 +12,10 @@ import asistenciasRoutes from './modules/asistencias/asistencias.routes.js';
 import padresRoutes from './modules/padres/padres.routes.js';
 import credencialesRoutes from './modules/credenciales/credenciales.routes.js';
 import horariosRoutes from './modules/horarios/horarios.routes.js';
+import calificacionesRoutes from './modules/calificaciones/calificaciones.routes.js';
+import gruposRoutes from './modules/grupos/grupos.routes.js';
+import portalRoutes from './modules/portal/portal.routes.js';
+import escuelaRoutes from './modules/escuela/escuela.routes.js';
 import { UPLOADS_DIR } from './modules/alumnos/fotos.service.js';
 import { hoy } from './modules/horarios/horarios.service.js';
 import { db } from './config/db.js';
@@ -52,14 +56,22 @@ app.get('/health', health);
 // La misma comprobación bajo /api, que es lo único que Nginx reenvía al backend.
 app.get(`${env.apiPrefix}/health`, health);
 app.use(`${env.apiPrefix}/auth`, authRoutes);
+// Datos de la escuela: /publica y el manifest sin sesión; el resto, solo la directora (dentro del router).
+app.use(`${env.apiPrefix}/escuela`, escuelaRoutes);
 // Alumnos, tutores, credenciales y la mayoría de horarios: solo la directora.
 // El personal de entrada ('escaner') solo escanea y consulta el horario del día.
 // accountLimiter cuenta por cuenta (no por IP): los escáneres de la escuela comparten IP (M4).
+// Catálogo de grupos: solo la directora.
+app.use(`${env.apiPrefix}/grupos`, authenticate, accountLimiter, requireRole('directora'), gruposRoutes);
 app.use(`${env.apiPrefix}/alumnos`, authenticate, accountLimiter, requireRole('directora'), alumnosRoutes);
 app.use(`${env.apiPrefix}/asistencias`, authenticate, accountLimiter, asistenciasRoutes);
 app.use(`${env.apiPrefix}/padres`, authenticate, accountLimiter, requireRole('directora'), padresRoutes);
 app.use(`${env.apiPrefix}/credenciales`, authenticate, accountLimiter, requireRole('directora'), credencialesRoutes);
 app.use(`${env.apiPrefix}/horarios`, authenticate, accountLimiter, horariosRoutes);
+// Calificaciones de menores: solo la directora, en todas las rutas.
+app.use(`${env.apiPrefix}/calificaciones`, authenticate, accountLimiter, requireRole('directora'), calificacionesRoutes);
+// Portal del alumno: su propia sesión (authenticateAlumno dentro del router), separada del personal.
+app.use(`${env.apiPrefix}/alumno`, portalRoutes);
 app.use(notFound);
 app.use(errorHandler);
 export default app;

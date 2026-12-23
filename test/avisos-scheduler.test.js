@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 // reintentan; los temporales se reintentan como máximo MAX_TEMPORARY_ATTEMPTS veces.
 const { db } = await import('../src/config/db.js');
 const { default: TelegramService, isPermanentTelegramError } = await import('../src/modules/notificaciones/telegram.service.js');
-const { sendAbsenceNotices, resetAbsenceRetries, MAX_TEMPORARY_ATTEMPTS } = await import('../src/modules/asistencias/avisos.scheduler.js');
+const { sendAbsenceNotices, resetAbsenceRetries, MAX_TEMPORARY_ATTEMPTS, startAbsenceScheduler, stopAbsenceScheduler } = await import('../src/modules/asistencias/avisos.scheduler.js');
 const { logger } = await import('../src/utils/logger.js');
 
-// Errores con la forma que produce node-telegram-bot-api.
+// Errores con la forma que produce el cliente de Telegram (telegram.service.js).
 const telegramError = (status, description) => Object.assign(new Error(`ETELEGRAM: ${status} ${description}`), {
 	code: 'ETELEGRAM', response: { statusCode: status, body: { ok: false, error_code: status, description } },
 });
@@ -162,5 +162,17 @@ describe('scheduler de "no llegó"', () => {
 		await minutos(3);
 		assert.equal(envios.length, 0);
 		assert.equal(estado.reservas.get(1).tutores_notificados, 0);
+	});
+});
+
+describe('apagado ordenado', () => {
+	test('stopAbsenceScheduler espera el aviso que se está enviando (no corta la reserva a la mitad)', async () => {
+		estado = crearEstado({ 1: ['chat-lento'] });
+		TelegramService.useBot({ async sendMessage() { await new Promise(resolve => setTimeout(resolve, 80)); return { message_id: 1 }; } });
+		startAbsenceScheduler();
+		await new Promise(resolve => setTimeout(resolve, 10));
+		assert.equal(estado.reservas.get(1).tutores_notificados, null, 'el envío aún no termina');
+		await stopAbsenceScheduler();
+		assert.equal(estado.reservas.get(1).tutores_notificados, 1);
 	});
 });
