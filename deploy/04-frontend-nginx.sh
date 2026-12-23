@@ -5,7 +5,8 @@
 #   Ejemplo:                       ~/TBC_AQR_Backend/deploy/04-frontend-nginx.sh tbc-aqr.duckdns.org yo@correo.com
 #
 # Qué hace:
-#   1. npm ci && npm run build del frontend (VITE_API_URL vacío) y rsync --delete de dist/ a /var/www/aqr
+#   1. npm ci && npm run build del frontend (VITE_API_URL vacío) y rsync --delete de dist/ a $WEB_ROOT
+#      (/var/www/aqr por defecto; otra escuela: /var/www/<INSTANCIA>)
 #      (sin .map, sin archivos ocultos, sin .env, nada fuera de dist/).
 #   2. Escribe la configuración de Nginx (AUDITORIA.md §4.5): límite de 6 MB, gzip, cabeceras de
 #      seguridad en TODAS las respuestas, caché correcta, proxy de /api/ y /uploads/ al backend, y
@@ -24,7 +25,7 @@ requiere_node_22
 requiere_comando nginx certbot rsync curl
 requiere_sudo
 
-SITIO=/etc/nginx/sites-available/aqr
+SITIO="/etc/nginx/sites-available/$INSTANCIA"
 SNIPPETS=/etc/nginx/snippets
 ACME_ROOT=/var/www/letsencrypt
 CERT_DIR="/etc/letsencrypt/live/$DOMINIO"
@@ -43,7 +44,7 @@ publicar_frontend
 paso "3/6 Escribiendo la configuración de Nginx"
 RESPALDO_NGINX="$(mktemp -d)"
 trap 'rm -rf "$RESPALDO_NGINX"' EXIT
-for archivo in "$SITIO" "$SNIPPETS/aqr-cabeceras.conf" "$SNIPPETS/aqr-proxy.conf" "$SNIPPETS/aqr-app.conf" /etc/nginx/conf.d/aqr-seguridad.conf; do
+for archivo in "$SITIO" "$SNIPPETS/$INSTANCIA-cabeceras.conf" "$SNIPPETS/$INSTANCIA-proxy.conf" "$SNIPPETS/$INSTANCIA-app.conf" /etc/nginx/conf.d/aqr-seguridad.conf; do
 	if sudo test -f "$archivo"; then
 		sudo cp -a "$archivo" "$RESPALDO_NGINX/$(basename "$archivo")"
 	fi
@@ -54,12 +55,12 @@ DEFAULT_ESTABA=0
 restaurar_nginx() {
 	aviso "Restaurando la configuración anterior de Nginx ..."
 	local archivo destino
-	for archivo in "$SITIO" "$SNIPPETS/aqr-cabeceras.conf" "$SNIPPETS/aqr-proxy.conf" "$SNIPPETS/aqr-app.conf" /etc/nginx/conf.d/aqr-seguridad.conf; do
+	for archivo in "$SITIO" "$SNIPPETS/$INSTANCIA-cabeceras.conf" "$SNIPPETS/$INSTANCIA-proxy.conf" "$SNIPPETS/$INSTANCIA-app.conf" /etc/nginx/conf.d/aqr-seguridad.conf; do
 		destino="$RESPALDO_NGINX/$(basename "$archivo")"
 		if [[ -f $destino ]]; then sudo cp -a "$destino" "$archivo"; else sudo rm -f "$archivo"; fi
 	done
 	[[ $DEFAULT_ESTABA == 1 ]] && sudo ln -sf /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
-	[[ -e /etc/nginx/sites-enabled/aqr && ! -f $SITIO ]] && sudo rm -f /etc/nginx/sites-enabled/aqr
+	[[ -e /etc/nginx/sites-enabled/$INSTANCIA && ! -f $SITIO ]] && sudo rm -f "/etc/nginx/sites-enabled/$INSTANCIA"
 	sudo nginx -t >/dev/null 2>&1 && sudo systemctl reload nginx || true
 }
 
@@ -89,7 +90,7 @@ fi
 
 # --- Cabeceras de seguridad. Se incluyen en el server y en CADA location: en Nginx, un
 #     add_header dentro de un location anula todos los heredados.
-escribir "$SNIPPETS/aqr-cabeceras.conf" <<'NGINX'
+escribir "$SNIPPETS/$INSTANCIA-cabeceras.conf" <<'NGINX'
 # TBC AQR — cabeceras de seguridad (generado por deploy/04-frontend-nginx.sh; no editar a mano).
 add_header Strict-Transport-Security "max-age=31536000" always;
 add_header X-Content-Type-Options "nosniff" always;
@@ -104,7 +105,7 @@ NGINX
 
 # --- Proxy al backend (127.0.0.1:3000). Se ocultan las cabeceras de Helmet que Nginx ya pone,
 #     para no enviarlas duplicadas, y X-Powered-By.
-escribir "$SNIPPETS/aqr-proxy.conf" <<'NGINX'
+escribir "$SNIPPETS/$INSTANCIA-proxy.conf" <<'NGINX'
 # TBC AQR — proxy al backend (generado por deploy/04-frontend-nginx.sh; no editar a mano).
 proxy_http_version 1.1;
 proxy_set_header Connection "";
@@ -125,7 +126,7 @@ proxy_hide_header Cross-Origin-Opener-Policy;
 NGINX
 
 # --- La aplicación: qué se sirve, qué se reenvía y qué da 404.
-escribir "$SNIPPETS/aqr-app.conf" <<NGINX
+escribir "$SNIPPETS/$INSTANCIA-app.conf" <<NGINX
 # TBC AQR — sitio (generado por deploy/04-frontend-nginx.sh; no editar a mano).
 root $WEB_ROOT;
 index index.html;
@@ -141,11 +142,11 @@ gzip_comp_level 5;
 gzip_min_length 1024;
 gzip_types text/plain text/css application/javascript application/json application/manifest+json image/svg+xml;
 
-include $SNIPPETS/aqr-cabeceras.conf;
+include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 
 # Validación de Let's Encrypt (renovaciones).
 location ^~ /.well-known/acme-challenge/ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	root $ACME_ROOT;
 	default_type "text/plain";
 	try_files \$uri =404;
@@ -153,20 +154,20 @@ location ^~ /.well-known/acme-challenge/ {
 
 # API -> backend.
 location ^~ /api/ {
-	include $SNIPPETS/aqr-cabeceras.conf;
-	include $SNIPPETS/aqr-proxy.conf;
-	proxy_pass http://127.0.0.1:3000;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-proxy.conf;
+	proxy_pass http://127.0.0.1:$API_PORT;
 }
 
 # Fotos: solo GET/HEAD de /uploads/alumnos/<nombre>.jpg|.jpeg|.png. Todo lo demás (listado,
 # otras extensiones, otros métodos, otras carpetas) -> 404 sin llegar al backend.
 location ^~ /uploads/ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	location ~* ^/uploads/alumnos/[A-Za-z0-9._-]+\.(jpe?g|png)$ {
-		include $SNIPPETS/aqr-cabeceras.conf;
+		include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 		if (\$request_method !~ ^(GET|HEAD)$) { return 404; }
-		include $SNIPPETS/aqr-proxy.conf;
-		proxy_pass http://127.0.0.1:3000;
+		include $SNIPPETS/$INSTANCIA-proxy.conf;
+		proxy_pass http://127.0.0.1:$API_PORT;
 	}
 	return 404;
 }
@@ -174,56 +175,56 @@ location ^~ /uploads/ {
 # --- Bloqueos (404). Las rutas ya normalizadas: /uploads/../.env llega aquí como /.env.
 # Archivos y carpetas ocultos: /.env, /.git/config, /.htaccess...
 location ~ /\. {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	return 404;
 }
 # Extensiones que nunca son de la app.
 location ~* \.(map|sql|log|sh|bash|bak|old|orig|swp|tmp|env|ini|conf|cnf|ya?ml|toml|lock|md|txt|ts|tsx|jsx|cjs|mjs|pem|key|crt|csr|gz|tgz|zip|tar|7z|rar|db|sqlite|php|py|rb|pl|exe|dll)$ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	return 404;
 }
 # Archivos y carpetas del código (no existen en $WEB_ROOT, pero sin esto la SPA respondería index.html).
 location ~ ^/(package(-lock)?\.json|ecosystem\.config\.cjs|server\.js|vite\.config\.js)$ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	return 404;
 }
 location ~ ^/(deploy|node_modules|src|database|scripts|test|tests|postman|dist|public|uploads|api)(/|$) {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	return 404;
 }
 
 # --- Archivos de la app.
 # Siempre se revalidan: si se quedaran en caché, el celular no vería las actualizaciones.
 location = /index.html {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	add_header Cache-Control "no-cache" always;
 }
 location = /sw.js {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	add_header Cache-Control "no-cache" always;
 	try_files \$uri =404;
 }
 location = /registerSW.js {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	add_header Cache-Control "no-cache" always;
 	try_files \$uri =404;
 }
 location = /manifest.webmanifest {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	add_header Cache-Control "no-cache" always;
 	default_type application/manifest+json;
 	try_files \$uri =404;
 }
 # Archivos con hash en el nombre: caché de un año.
 location ~ ^/workbox-[A-Za-z0-9_-]+\.js$ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	add_header Cache-Control "public, max-age=31536000, immutable" always;
 	try_files \$uri =404;
 }
 location ^~ /assets/ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	location ~* ^/assets/[A-Za-z0-9._-]+\.(js|css|png|jpe?g|svg|webp|woff2?)$ {
-		include $SNIPPETS/aqr-cabeceras.conf;
+		include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 		add_header Cache-Control "public, max-age=31536000, immutable" always;
 		try_files \$uri =404;
 	}
@@ -231,17 +232,17 @@ location ^~ /assets/ {
 }
 # Íconos de la raíz.
 location ~* ^/[A-Za-z0-9._-]+\.(png|ico|svg)$ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	try_files \$uri =404;
 }
 # Cualquier otra extensión: 404.
 location ~ \.[A-Za-z0-9]+$ {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	return 404;
 }
 # Rutas sin extensión (/, /admin, /alumnos/12...): la app (index.html). La app navega por #hash.
 location / {
-	include $SNIPPETS/aqr-cabeceras.conf;
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
 	try_files \$uri /index.html;
 }
 NGINX
@@ -270,7 +271,7 @@ server {
 	listen 80;
 	listen [::]:80;
 	server_name $DOMINIO;
-	include $SNIPPETS/aqr-app.conf;
+	include $SNIPPETS/$INSTANCIA-app.conf;
 }
 NGINX
 }
@@ -306,12 +307,12 @@ server {
 	include /etc/letsencrypt/options-ssl-nginx.conf;
 	ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
-	include $SNIPPETS/aqr-app.conf;
+	include $SNIPPETS/$INSTANCIA-app.conf;
 }
 NGINX
 }
 
-ok "Snippets escritos en $SNIPPETS (aqr-cabeceras, aqr-proxy, aqr-app)."
+ok "Snippets escritos en $SNIPPETS ($INSTANCIA-cabeceras, $INSTANCIA-proxy, $INSTANCIA-app)."
 
 # ---------------------------------------------------------------------------
 paso "4/6 Sitio de Nginx"
@@ -319,7 +320,7 @@ if [[ -e /etc/nginx/sites-enabled/default ]]; then
 	sudo rm -f /etc/nginx/sites-enabled/default
 	ok "Sitio 'default' deshabilitado."
 fi
-sudo ln -sf "$SITIO" /etc/nginx/sites-enabled/aqr
+sudo ln -sf "$SITIO" "/etc/nginx/sites-enabled/$INSTANCIA"
 
 if sudo test -f "$CERT_DIR/fullchain.pem"; then
 	ok "Ya existe el certificado de $DOMINIO: se escribe directamente la configuración HTTPS."

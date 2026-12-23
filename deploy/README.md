@@ -19,6 +19,8 @@ si algo falla y **se pueden ejecutar varias veces** sin romper nada.
 | `05-respaldo.sh [--instalar-cron]` | VM | Respaldo de la BD y las fotos (14 días); cron diario a las 23:30 |
 | `restaurar.sh [--produccion] <respaldo>` | VM | Prueba de restauración en una base aparte, o restauración real |
 | `actualizar.sh [--forzar]` | VM | `git pull`, respaldo, migraciones, reinicio y publicación del frontend |
+| `instancia.env.example` | VM | Parámetros de otra escuela en el mismo servidor (sección 8b) |
+| `traer-respaldos.sh <usuario@servidor>` | **laptop** | Copia los respaldos del servidor a la laptop (sección 6b) |
 | `verificar-seguridad.sh <dominio>` | **Tu laptop** | Pruebas de seguridad contra el servidor real (OK/FALLA/AVISO) |
 | `lib.sh` | — | Funciones comunes (no se ejecuta sola) |
 | `../ecosystem.config.cjs` | — | Configuración de PM2 (1 proceso, `NODE_ENV=production`, `TZ`) |
@@ -37,6 +39,8 @@ si algo falla y **se pueden ejecutar varias veces** sin romper nada.
 
 1. **Crear la instancia:** *Compute › Instances › Create instance*.
    - Image: **Canonical Ubuntu 24.04** (aarch64). Shape: **VM.Standard.A1.Flex** (Ampere ARM).
+     Tamaño: **1 OCPU y 3 GB** para una escuela (ver la sección 6c: con más memoria, en vacaciones la VM
+     podría parecer inactiva y Oracle la reclamaría).
    - Agrega tu llave SSH pública.
 2. **IP pública fija:** *Networking › IP Management › Reserved Public IPs* → reserva una y asígnala a
    la VNIC de la instancia. Así la IP no cambia si la VM se reinicia o se detiene.
@@ -81,6 +85,27 @@ En Telegram, con **@BotFather**:
 Para pruebas en tu laptop, el bot de pruebas va en el `.env` local. Para probar con padres
 "de mentira", vincula tu propio Telegram como tutor de un alumno de prueba.
 
+### 3.1 Correo para recuperar la contraseña (opcional, gratis)
+
+Con SMTP configurado, "¿Olvidaste tu contraseña?" ofrece **"Enviar código a mi correo"** (cualquier
+cuenta activa). Sin SMTP esa opción no aparece y lo demás funciona igual. `03-backend.sh` deja las
+variables vacías en el `.env`; llénalas a mano en la VM (`nano ~/TBC_AQR_Backend/.env`):
+
+| Variable | Gmail (gratis) |
+|---|---|
+| `SMTP_HOST` | `smtp.gmail.com` |
+| `SMTP_PORT` | `465` |
+| `SMTP_USER` | la cuenta de Gmail de la escuela, completa |
+| `SMTP_PASS` | una **contraseña de aplicación** de 16 letras (no la contraseña normal) |
+| `SMTP_FROM` | `<nombre corto de la escuela> <esa-cuenta@gmail.com>` |
+
+Contraseña de aplicación: en la cuenta de Google, activa la **verificación en 2 pasos** y luego
+*Seguridad → Contraseñas de aplicaciones* → crea una para "TBC AQR" y cópiala sin espacios. Después:
+`pm2 reload aqr-api --update-env`. Para probar: en el login, "¿Olvidaste tu contraseña?" con tu correo.
+Si se filtra, bórrala en la misma pantalla de Google y crea otra.
+El nombre de la escuela que aparece en los correos, los PDF, las credenciales y Telegram ya no va en el
+`.env` (`SCHOOL_NAME` dejó de usarse): se edita en el panel, *Datos de la escuela*.
+
 ## 4. Instalación en la VM, en este orden
 
 ```bash
@@ -98,10 +123,9 @@ git clone https://github.com/JoseFgrC/TBC_AQR_Frontend.git ~/TBC_AQR_Frontend
 #  Pide el token del bot de PRODUCCIÓN (oculto) y el nombre de la escuela.
 #  Te muestra el comando sudo de "pm2 startup" y pregunta si lo ejecuta.
 
-# Crear la directora (una sola vez); la contraseña no queda en el historial:
+# Crear la directora (una sola vez); pide la contraseña dos veces sin mostrarla:
 cd ~/TBC_AQR_Backend
-read -rsp 'Contraseña: ' P; echo
-npm run crear-admin -- "Nombre de la Directora" directora@escuela.com "$P"; unset P
+npm run crear-admin -- "Nombre de la Directora" directora@escuela.com
 
 ~/TBC_AQR_Backend/deploy/04-frontend-nginx.sh tbc-aqr.duckdns.org tu-correo@ejemplo.com
 #  Para ensayar sin gastar el límite de Let's Encrypt:  CERTBOT_STAGING=1 .../04-frontend-nginx.sh ...
@@ -116,6 +140,19 @@ Luego, en el navegador:
 2. En **Cuentas**, crea una cuenta de escaner **de prueba** (para el paso 5) y vincula tu Telegram
    (**Mi cuenta**) para poder recuperar la contraseña.
 3. En el celular de la entrada: abre la página, *Agregar a pantalla de inicio* y permite la cámara.
+
+### Usuarios de MySQL que crea `02-mysql.sh`
+
+Se revisó el 2026-12-21 y no hubo que cambiar los scripts (de las credenciales, `03-backend.sh` solo escribe `DB_USER` y `DB_NAME` en el `.env`):
+
+| Usuario | Permisos | Cómo entra |
+|---|---|---|
+| `aqr_app` (el backend) | `SELECT, INSERT, UPDATE, DELETE, EXECUTE, CREATE TEMPORARY TABLES` **solo sobre `TBC_AQR.*`** | Contraseña al azar guardada en el `.env` |
+| `aqr_respaldo` (respaldo diario) | `SELECT, SHOW VIEW, TRIGGER, EVENT, LOCK TABLES` sobre `TBC_AQR.*`, más `SHOW_ROUTINE` global | Sin contraseña (`auth_socket`), solo desde el usuario de la VM que corre el script (`ubuntu`) |
+
+- El script falla si `aqr_app` tiene cualquier otro permiso o rol (revisa `SHOW GRANTS` y `mysql.db`).
+- También comprueba que `DROP TABLE` y leer `mysql.user` den error.
+- `SHOW_ROUTINE` es de solo lectura. MySQL 8 lo exige para que `mysqldump --routines` incluya los `sp_*`; no existe un permiso equivalente limitado a una sola base.
 
 ## 5. Verificación de seguridad (desde tu laptop)
 
@@ -158,7 +195,75 @@ rsync -av --chmod=go-rwx ubuntu@<IP-publica>:respaldos/ ~/respaldos-aqr/
 
 Guárdalos cifrados (contienen datos de menores).
 
+## 6b. Respaldos fuera del servidor (desde tu laptop)
+
+`05-respaldo.sh` deja los respaldos **en la misma VM**: si Oracle la detiene o la borra, se pierden con ella.
+Tráelos a tu laptop **cada semana y antes de cada actualización**:
+
+```bash
+~/Documentos/TBC_AQR_Backend/deploy/traer-respaldos.sh ubuntu@<tu-dominio>               # trae ~/respaldos
+~/Documentos/TBC_AQR_Backend/deploy/traer-respaldos.sh ubuntu@<tu-dominio> respaldos-escuela2   # otra escuela
+```
+
+- Usa la misma llave SSH con la que entras al servidor (o un alias de `~/.ssh/config`); el servidor va como
+  parámetro, el script no tiene ninguna IP ni dominio escrito.
+- Copia solo los respaldos nuevos a `~/Documentos/TBC_AQR_respaldos/servidor/` (permisos 600), comprueba
+  cada uno con `gzip -t` (uno dañado se aparta en `cuarentena/` y el script termina con error), conserva en
+  la laptop los 30 más recientes de cada tipo y muestra un resumen.
+- **Nunca borra nada en el servidor.** Cambia la carpeta con `DESTINO=...` o cuántos guardar con `CONSERVAR=...`.
+- Probado sin servidor con `~/Documentos/TBC_AQR_pruebas-e2e/probar-traer-respaldos.sh`.
+
+**Restaurar uno de esos respaldos** (por ejemplo, en una VM nueva después de instalar con la sección 4):
+
+```bash
+# 1. Súbelo a la VM
+scp ~/Documentos/TBC_AQR_respaldos/servidor/aqr-bd-AAAAMMDD-HHMMSS.sql.gz \
+    ~/Documentos/TBC_AQR_respaldos/servidor/aqr-uploads-AAAAMMDD-HHMMSS.tar.gz ubuntu@<tu-dominio>:~/respaldos/
+# 2. En la VM: primero la prueba (no toca producción) y luego la restauración real
+ssh ubuntu@<tu-dominio>
+~/TBC_AQR_Backend/deploy/restaurar.sh ~/respaldos/aqr-bd-AAAAMMDD-HHMMSS.sql.gz ~/respaldos/aqr-uploads-AAAAMMDD-HHMMSS.tar.gz
+~/TBC_AQR_Backend/deploy/restaurar.sh --produccion ~/respaldos/aqr-bd-AAAAMMDD-HHMMSS.sql.gz ~/respaldos/aqr-uploads-AAAAMMDD-HHMMSS.tar.gz
+```
+
+## 6c. Tamaño de la VM (y las vacaciones)
+
+Oracle puede **reclamar una VM Always Free inactiva**: si durante 7 días el CPU (percentil 95), la red y la
+**memoria** quedan por debajo del 20 %. En vacaciones el CPU y la red serán casi cero, así que lo que la
+mantiene viva es que la memoria usada quede **arriba del 20 %**. No agregues procesos que gasten CPU o
+memoria a propósito: el tamaño correcto de la VM basta.
+
+Memoria en reposo medida en local el 2026-12-23 (sin peticiones):
+
+| Proceso | Memoria (RSS) |
+|---|---|
+| Backend (Node, `NODE_ENV=production`) | 128 MB, estable |
+| MySQL 8.0 | 577 MB (después de usarse; recién arrancado suele andar en ~400 MB) |
+| PM2 (su proceso) | ~50–60 MB (estimado; no se midió en local) |
+| Nginx | ~10–15 MB (estimado) |
+| Ubuntu + agente de Oracle | ~350–450 MB (estimado) |
+| **Total** | **~1.0–1.2 GB** |
+
+- **Recomendación: 1 OCPU / 3 GB para una escuela.** En reposo usa ~35–40 % de la memoria (arriba del 20 %)
+  y aguanta la carga de una escuela de ~300 alumnos (en la prueba de capacidad el backend llegó a ~350 MB).
+  Con 6 GB y una sola escuela quedaría en ~17–20 %: en vacaciones podría parecer inactiva. Con 2 o 3
+  escuelas en la misma VM (sección 8b), 6 GB está bien.
+- Para cambiarla: *Compute › Instances › (la VM) › Edit › Edit shape*: OCPU 1 y memoria 3 GB (se reinicia la VM;
+  hazlo fuera del horario de clases y después de `traer-respaldos.sh`).
+- **Revisar la métrica de 7 días:** *Compute › Instances › (la VM) › Metrics*, gráfica **Memory Utilization**
+  (o *Observability › Monitoring › Metrics Explorer*: espacio `oci_computeagent`, métrica `MemoryUtilization`,
+  estadística `Mean`, intervalo 1 h, últimos 7 días). Necesita el plugin *Compute Instance Monitoring* del
+  agente de Oracle activo (pestaña *Oracle Cloud Agent* de la instancia). Revisa también `CpuUtilization`.
+- **Si llega el correo de "idle" (instancia inactiva):**
+  1. Corre `traer-respaldos.sh` de inmediato.
+  2. Revisa *Memory Utilization*: si está abajo del 20 %, baja la memoria de la VM (Edit shape) a 3 GB.
+  3. Si Oracle ya la detuvo: *Compute › Instances › (la VM) › Start*; comprueba `https://<dominio>/api/health`
+     y que PM2 arrancó (`pm2 status`).
+  4. Si la borraron: crea otra VM, instala con la sección 4 y restaura el respaldo más reciente (6b).
+  No actives *Pay As You Go* ni agregues una tarjeta sin decidirlo antes (costo $0).
+
 ## 7. Actualizaciones
+
+Antes de actualizar, desde tu laptop: `deploy/traer-respaldos.sh ubuntu@<tu-dominio>` (sección 6b).
 
 ```bash
 ~/TBC_AQR_Backend/deploy/actualizar.sh
@@ -176,6 +281,69 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
   `Incluye database/migraciones/<archivo>.sql`: así una base creada desde `schema.sql` la marca como
   ya aplicada y no la vuelve a ejecutar.
 - `database/migraciones/` está versionada: lo que subas ahí llega a la VM con `actualizar.sh`.
+- Si la tabla `schema_migraciones` no existe todavía (BD creada con un `schema.sql` anterior), una
+  migración solo se da por incluida si su primera tabla (`CREATE TABLE`) ya existe; si no, se ejecuta.
+  (2026-12-21: antes se marcaba `2026-12-20_calificaciones.sql` como incluida sin ejecutarla y
+  Calificaciones respondía "Algo salió mal".)
+- `2026-12-21_sesiones_y_bajas.sql` agrega `admins.token_version`/`ultimo_acceso` y `alumnos.baja_en`
+  y se puede correr más de una vez.
+- `2026-12-22_grupos.sql` crea el catálogo `grupos` (uno por grado, 1° a 6°, sin letra) y llena
+  `alumnos.id_grupo` y `materia_grupos.id_grupo` a partir de los textos de grado ("1", "1°", "1ro", "1A"
+  y "1er A" pasan a 1°; "3ro" pasa a 3°; la letra se ignora). No borra ni cambia
+  alumnos, asistencias ni calificaciones. Los textos que no entiende quedan en `grupos_migracion_pendientes`
+  (esos alumnos aparecen como "Sin grupo" en el panel). Se puede correr más de una vez.
+- `2026-12-22_portal_alumno.sql` crea `alumno_cuentas` (cuentas del portal del alumno, separadas de
+  `admins`) y cambia `sp_registrar_asistencia` para que la salida anticipada se confirme en el escáner
+  (recibe un tercer parámetro). No cambia datos. Se puede correr más de una vez. El backend anterior no
+  funciona con la BD migrada (el SP pide 3 parámetros): para volver atrás, código anterior **y** respaldo.
+
+- `2026-12-23_escuela_y_cuentas.sql` crea la tabla `escuela` (precargada con el nombre del
+  Telebachillerato; la directora la ajusta en *Datos de la escuela*), agrega `admins.debe_cambiar_password`
+  (contraseñas temporales) y actualiza 4 procedimientos de `admins`. No cambia datos. Se puede correr más
+  de una vez. Después de aplicarla, `SCHOOL_NAME` del `.env` ya no se usa (puedes borrarlo).
+
+#### Portal del alumno: variable `ALUMNO_QR_SECRET`
+
+Firma el QR del celular del alumno (cambia cada 30 s). `03-backend.sh` la genera si falta; en un
+servidor ya instalado (y en tu `.env` local) agrégala tú, **distinta** de `JWT_SECRET`:
+
+```bash
+cd ~/TBC_AQR_Backend
+grep -q '^ALUMNO_QR_SECRET=.' .env || echo "ALUMNO_QR_SECRET=$(openssl rand -base64 48 | tr -d '\n')" >> .env
+pm2 restart aqr-api --update-env
+```
+
+Sin ella el portal funciona, pero la credencial del celular dice "Usa tu credencial impresa" y el escáner
+rechaza los QR del celular. Cambiarla solo invalida los QR que están en pantalla (duran 30 s), no las sesiones.
+
+#### Comprobar `2026-12-22_grupos.sql` en el servidor
+
+Antes de `actualizar.sh` (solo lectura), anota los conteos:
+
+```bash
+sudo mysql TBC_AQR -e "SELECT (SELECT COUNT(*) FROM alumnos) alumnos, (SELECT COUNT(*) FROM asistencias) asistencias,
+  (SELECT COUNT(*) FROM calificaciones) calificaciones, (SELECT COUNT(*) FROM padres) tutores;
+  SELECT grado, COUNT(*) FROM alumnos GROUP BY grado;"
+```
+
+Después de `actualizar.sh` (que respalda y migra), los conteos deben ser **iguales**, y además:
+
+```bash
+sudo mysql TBC_AQR -e "SELECT g.nombre, g.activo, COUNT(a.id) alumnos FROM grupos g LEFT JOIN alumnos a ON a.id_grupo = g.id GROUP BY g.id;
+  SELECT * FROM grupos_migracion_pendientes;
+  SELECT COUNT(*) sin_grupo FROM alumnos WHERE id_grupo IS NULL;"
+```
+
+- Si `grupos_migracion_pendientes` tiene filas, crea esos grupos en **Grupos** y asígnalos en
+  **Alumnos › (alumno) › Grupo**. Las materias que tenían ese texto se asignan otra vez en
+  Calificaciones › Materias y ciclos.
+- Para volver atrás: regresa el código a la versión anterior **y** restaura la BD con
+  `deploy/restaurar.sh --produccion <respaldo antes-de-actualizar>`. Los procedimientos cambiaron de
+  parámetros (ahora reciben `id_grupo`), así que el backend anterior no funciona con la BD migrada.
+  La columna `alumnos.grado` se conserva sincronizada para facilitar ese regreso y las consultas a mano.
+- Cambio de ciclo: "Promover grupo" mueve a los alumnos al grupo nuevo, y los reportes por grupo los
+  muestran en su grupo **actual**. Descarga los reportes de calificaciones y asistencia del ciclo que
+  termina **antes** de promover.
 
 ## 8. Lista de verificación final
 
@@ -197,6 +365,44 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
 - [ ] `sudo certbot renew --dry-run` sin errores.
 - [ ] La directora vinculó su Telegram (recuperación de contraseña).
 
+## 8b. Instalar otra escuela (en el mismo servidor)
+
+Cada escuela es una **instancia** independiente: su propia copia del código, su `.env` (secretos propios),
+su base de datos y su usuario de MySQL, su proceso de PM2 y puerto, su sitio de Nginx con su dominio o
+subdominio, su bot de Telegram y sus respaldos. Nada se comparte salvo el servidor, MySQL, Node y Nginx.
+La primera escuela no cambia: usa los valores por defecto (`aqr`, `TBC_AQR`, `aqr_app`, `3000`, `aqr-api`).
+
+1. **DNS y bot.** Crea el subdominio (otro dominio de DuckDNS apuntando a la misma IP) y un bot nuevo con
+   @BotFather para esa escuela (un token solo lo puede escuchar un proceso).
+2. **Código en otra carpeta**, con su propio frontend al lado:
+   ```bash
+   mkdir -p ~/escuela2 && cd ~/escuela2
+   git clone https://github.com/JoseFgrC/TBC_AQR_Backend.git && git clone https://github.com/JoseFgrC/TBC_AQR_Frontend.git
+   cp TBC_AQR_Backend/deploy/instancia.env.example TBC_AQR_Backend/instancia.env
+   nano TBC_AQR_Backend/instancia.env   # INSTANCIA, DB_NAME, DB_APP_USER, DB_RESPALDO_USER, API_PORT, PM2_APP
+   ```
+   `API_PORT` debe ser distinto para cada escuela (3001, 3002…) y nunca se abre en el firewall.
+3. **Instalar con los mismos scripts** (desde esa carpeta; `01-sistema.sh` ya no hace falta):
+   ```bash
+   ~/escuela2/TBC_AQR_Backend/deploy/02-mysql.sh                 # crea DB_NAME desde schema.sql y sus usuarios
+   ~/escuela2/TBC_AQR_Backend/deploy/03-backend.sh escuela2.duckdns.org   # .env con JWT_SECRET y ALUMNO_QR_SECRET propios, token del bot nuevo
+   ~/escuela2/TBC_AQR_Backend/deploy/04-frontend-nginx.sh escuela2.duckdns.org yo@correo.com   # /var/www/escuela2 y su certificado
+   ~/escuela2/TBC_AQR_Backend/deploy/05-respaldo.sh --instalar-cron   # ~/respaldos-escuela2, su propia línea de cron
+   cd ~/escuela2/TBC_AQR_Backend && npm run crear-admin -- "Nombre de la directora" correo@escuela2   # su primera directora
+   ```
+4. **Datos de la escuela.** La directora entra y llena *Cuentas › Datos de la escuela* (nombre, nombre corto,
+   CCT, dirección, turno y logo). La base nueva trae los datos del Telebachillerato como ejemplo: cámbialos.
+5. **Actualizar** cada escuela con su propio `actualizar.sh` (`~/escuela2/TBC_AQR_Backend/deploy/actualizar.sh`).
+6. **Verificar** desde la laptop: `API_PORT=3001 deploy/verificar-seguridad.sh escuela2.duckdns.org`.
+
+Reglas: **nunca** copies el `.env` de otra escuela (con el mismo `JWT_SECRET` un token de una escuela
+entraría a la otra con la cuenta que tenga el mismo id); cada escuela, su bot. Con 1 OCPU/6 GB caben con
+holgura 2 o 3 escuelas del tamaño del Telebachillerato (ver la prueba de capacidad en el reporte del
+2026-12-23); el límite práctico es la memoria (~130 MB por backend más MySQL compartido).
+
+Probado en local con `~/Documentos/TBC_AQR_pruebas-e2e/segunda-instancia.sh` (otra BD de pruebas, otro
+puerto y otros secretos junto a la instancia de siempre: no se mezclan cuentas, tokens ni datos).
+
 ## 9. Si algo falla
 
 | Síntoma | Qué revisar |
@@ -215,17 +421,16 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
 - **C1:** el servidor no arranca sin un `JWT_SECRET` propio (32+ caracteres), sin importar `NODE_ENV`.
 - **A1:** ningún error de Telegram termina el proceso; el bot ignora `/start` fuera de chats privados.
 - **A2:** cada conexión a MySQL fija `time_zone='-06:00'`; `/api/health` compara la fecha de Node con `CURDATE()`.
-- **A4:** `npm audit fix` (queda lo de `node-telegram-bot-api`, no alcanzable; ver B20).
+- **A4 y B20:** `npm audit` en 0. Telegram usa un cliente propio con el `fetch` de Node (sin `node-telegram-bot-api` ni `request`).
 - **M1 a M8:** `foto_url` fuera de los esquemas, fotos recodificadas con `sharp` (sin EXIF/GPS, nombre aleatorio), límites por cuenta, el escaneo no espera a Telegram, reintentos limitados, `npm test` y `.env.example`.
-- **B1, B3, B4, B5, B6, B10, B18** y en el frontend **B23/B24** (Workbox en modo producción, Node 22).
+- **B1, B3, B4, B5, B6, B10, B18, B20** y en el frontend **B23/B24** (Workbox en modo producción, Node 22).
 
 **Cubierto por estos scripts (configuración):** A3 (`client_max_body_size 6m`), M9 (`aqr_app` con
 permisos mínimos), B7 y B8 (`/api/health` por Nginx y el puerto 3000 solo en 127.0.0.1) y los
 respaldos con `--routines`.
 
 **Pendiente** (ninguno bloquea el despliegue): las fotos en `/uploads` siguen sin pedir sesión
-(ahora con nombres aleatorios), B2, B9, B11 a B17, B19 a B22 y la migración fuera de
-`node-telegram-bot-api` (B20).
+(ahora con nombres aleatorios), B2, B9, B11 a B17, B19, B21 y B22.
 
 ## 11. Antes del primer día de clases
 
@@ -252,5 +457,13 @@ Pruebas en la escuela, con la red y los celulares reales (no desde tu casa):
 4. **Panel.**
    - [ ] Sube la foto de un alumno tomada con el celular (más de 1 MB): se guarda y se ve en su credencial.
    - [ ] Descarga el PDF de un grupo con acentos o símbolos (por ejemplo "1°A") y se abre bien.
+
+5. **Portal del alumno (celular de un alumno de prueba).**
+   - [ ] En *Alumnos*, "Hojas de acceso" del grupo de prueba descarga el PDF y las tiras se leen bien impresas.
+   - [ ] Con una tira, el alumno abre `https://<dominio>/#/activar`, activa su cuenta y ve su credencial.
+   - [ ] El escáner de la entrada lee el QR **del celular** (con el brillo alto) y registra la entrada.
+   - [ ] Una captura de pantalla de ese QR, escaneada 1 minuto después, se rechaza ("ya venció").
+   - [ ] Escanear de nuevo antes de la hora de salida pregunta "¿Registrar SALIDA anticipada…?".
+   - [ ] "Agregar a pantalla de inicio" (PWA) abre directo en la credencial.
 
 Al terminar, borra los alumnos y tutores de prueba (o desactívalos) y desvincula tu Telegram.

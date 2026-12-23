@@ -38,7 +38,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 DIAS_A_GUARDAR=14
-MARCA_CRON="# tbc-aqr-respaldo"
+# Una marca por escuela al final de su línea: la primera conserva la de siempre; otra instancia usa la suya.
+# La entrada anterior se quita solo si la línea TERMINA en su marca (escuela2 no borra la de escuela20).
+if [[ $INSTANCIA == aqr ]]; then MARCA_CRON="# tbc-aqr-respaldo"; else MARCA_CRON="# tbc-respaldo-$INSTANCIA"; fi
 umask 077
 mkdir -p "$RESPALDOS_DIR"
 chmod 700 "$RESPALDOS_DIR"
@@ -52,7 +54,7 @@ if [[ $INSTALAR_CRON == 1 ]]; then
 		ok "La entrada de cron ya existe; no se duplica."
 	else
 		# Quita cualquier versión anterior de esta entrada (por la marca) y agrega la actual.
-		{ grep -vF "$MARCA_CRON" <<<"$ACTUAL" || true; printf '%s\n' "$LINEA"; } | grep -v '^$' | crontab -
+		{ awk -v marca=" $MARCA_CRON" 'length($0) < length(marca) || substr($0, length($0) - length(marca) + 1) != marca' <<<"$ACTUAL"; printf '%s\n' "$LINEA"; } | grep -v '^$' | crontab -
 		ok "Agregada:  $LINEA"
 	fi
 	info "crontab actual:"

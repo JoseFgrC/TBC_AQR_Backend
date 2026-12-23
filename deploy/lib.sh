@@ -10,14 +10,25 @@ DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$(dirname "$DEPLOY_DIR")"
 FRONTEND_DIR="${FRONTEND_DIR:-$(dirname "$BACKEND_DIR")/TBC_AQR_Frontend}"
 ENV_FILE="$BACKEND_DIR/.env"
-WEB_ROOT="${WEB_ROOT:-/var/www/aqr}"
-RESPALDOS_DIR="${RESPALDOS_DIR:-$HOME/respaldos}"
-DB_NAME="TBC_AQR"
-DB_APP_USER="aqr_app"
-DB_RESPALDO_USER="aqr_respaldo"
 ZONA_HORARIA="America/Mexico_City"
-PM2_APP="aqr-api"
-export DEPLOY_DIR BACKEND_DIR FRONTEND_DIR ENV_FILE WEB_ROOT RESPALDOS_DIR
+
+# ---------- Instancia (una escuela = una instancia) ----------
+# La primera escuela usa los valores por defecto (los de siempre). Otra escuela en el mismo servidor
+# vive en su propia copia del código (otra carpeta) y define sus valores en <esa copia>/instancia.env
+# (plantilla: deploy/instancia.env.example; ver deploy/README.md, "Instalar otra escuela").
+if [[ -f $BACKEND_DIR/instancia.env ]]; then
+	# shellcheck source=/dev/null
+	source "$BACKEND_DIR/instancia.env"
+fi
+INSTANCIA="${INSTANCIA:-aqr}"
+DB_NAME="${DB_NAME:-TBC_AQR}"
+DB_APP_USER="${DB_APP_USER:-aqr_app}"
+DB_RESPALDO_USER="${DB_RESPALDO_USER:-aqr_respaldo}"
+API_PORT="${API_PORT:-3000}"
+PM2_APP="${PM2_APP:-aqr-api}"
+WEB_ROOT="${WEB_ROOT:-/var/www/$INSTANCIA}"
+if [[ $INSTANCIA == aqr ]]; then RESPALDOS_DIR="${RESPALDOS_DIR:-$HOME/respaldos}"; else RESPALDOS_DIR="${RESPALDOS_DIR:-$HOME/respaldos-$INSTANCIA}"; fi
+export DEPLOY_DIR BACKEND_DIR FRONTEND_DIR ENV_FILE WEB_ROOT RESPALDOS_DIR INSTANCIA DB_NAME DB_APP_USER DB_RESPALDO_USER API_PORT PM2_APP
 
 # ---------- Mensajes ----------
 if [[ -t 1 ]]; then
@@ -34,6 +45,13 @@ fallar() {
 	printf '   El script se detuvo. Corrige lo indicado y vuelve a ejecutarlo (es seguro repetirlo).\n' >&2
 	exit 1
 }
+
+# Valores de la instancia: solo caracteres seguros (se usan en SQL, nombres de archivo y Nginx).
+[[ $INSTANCIA =~ ^[a-z][a-z0-9-]{1,20}$ ]] || fallar "INSTANCIA inválida ($INSTANCIA): minúsculas, números y guiones, 2 a 21 caracteres."
+[[ $DB_NAME =~ ^[A-Za-z][A-Za-z0-9_]{1,40}$ ]] || fallar "DB_NAME inválido ($DB_NAME)."
+[[ $DB_APP_USER =~ ^[a-z][a-z0-9_]{1,30}$ && $DB_RESPALDO_USER =~ ^[a-z][a-z0-9_]{1,30}$ ]] || fallar "Usuarios de MySQL inválidos ($DB_APP_USER, $DB_RESPALDO_USER)."
+[[ $API_PORT =~ ^[0-9]{4,5}$ ]] && (( API_PORT >= 1024 && API_PORT <= 65535 )) || fallar "API_PORT inválido ($API_PORT): 1024 a 65535."
+[[ $PM2_APP =~ ^[a-z][a-z0-9-]{1,30}$ ]] || fallar "PM2_APP inválido ($PM2_APP)."
 
 # Cualquier comando que falle sin un `fallar` explícito también se explica (sin mostrar valores:
 # BASH_COMMAND es el texto del comando, no sus variables ya expandidas).
@@ -130,10 +148,11 @@ existe_bd() {
 }
 
 # Tabla de migraciones aplicadas. Al crearla por primera vez registra como "incluida en schema"
-# cada migración que schema.sql declara con una línea "Incluye database/migraciones/<archivo>.sql":
-# esas ya están dentro del esquema y no deben volver a ejecutarse.
+# cada migración que schema.sql declara con una línea "Incluye database/migraciones/<archivo>.sql"
+# y cuya primera tabla ya existe en la BD: esas ya están dentro del esquema y no deben volver a
+# ejecutarse. Si la tabla no existe (BD creada con un schema.sql anterior), queda pendiente.
 asegurar_tabla_migraciones() {
-	local existe archivo
+	local existe archivo tabla
 	existe="$(mysql_root -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DB_NAME' AND TABLE_NAME = 'schema_migraciones'")"
 	[[ $existe == 1 ]] && return 0
 	info "Creando la tabla $DB_NAME.schema_migraciones (registro de migraciones aplicadas)."
@@ -143,11 +162,31 @@ asegurar_tabla_migraciones() {
 		origen ENUM('aplicada', 'incluida_en_schema') NOT NULL,
 		aplicada_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+	# Para cada migración que schema.sql declara incluida: ¿su primera tabla existe en esta BD?
+	local -a archivos=() existen=()
+	local i j posterior
 	while read -r archivo; do
 		[[ -n $archivo ]] || continue
-		mysql_root "$DB_NAME" -e "INSERT IGNORE INTO schema_migraciones (archivo, origen) VALUES ('$archivo', 'incluida_en_schema')"
-		info "  $archivo: ya incluida en schema.sql (no se ejecutará)."
+		tabla="$(grep -m1 -oE 'CREATE TABLE (IF NOT EXISTS )?`[A-Za-z0-9_]+`' "$BACKEND_DIR/database/migraciones/$archivo" 2>/dev/null | grep -oE '`[A-Za-z0-9_]+`' | tr -d '`' || true)"
+		archivos+=("$archivo")
+		if [[ -z $tabla ]]; then existen+=("sin_tabla")
+		elif [[ "$(mysql_root -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DB_NAME' AND TABLE_NAME = '$tabla'")" == 1 ]]; then existen+=("si")
+		else existen+=("no"); fi
 	done < <(grep -oE 'Incluye database/migraciones/[0-9]{4}-[0-9]{2}-[0-9]{2}_[A-Za-z0-9_-]+\.sql' "$BACKEND_DIR/database/schema.sql" | sed 's#.*/##' | sort -u)
+	for i in "${!archivos[@]}"; do
+		archivo="${archivos[$i]}"
+		# Una migración sin tabla propia (solo columnas y procedimientos) se da por incluida si la BD ya
+		# tiene la tabla de una migración POSTERIOR (o si 02-mysql.sh acaba de crearla desde schema.sql):
+		# ejecutarla otra vez reinstalaría versiones viejas de los procedimientos que cambiaron después.
+		posterior=0
+		for (( j = i + 1; j < ${#archivos[@]}; j++ )); do [[ ${existen[$j]} == si ]] && posterior=1; done
+		if [[ ${existen[$i]} == si || ${BD_RECIEN_CREADA:-0} == 1 || ( ${existen[$i]} == sin_tabla && $posterior == 1 ) ]]; then
+			mysql_root "$DB_NAME" -e "INSERT IGNORE INTO schema_migraciones (archivo, origen) VALUES ('$archivo', 'incluida_en_schema')"
+			info "  $archivo: ya incluida en schema.sql (no se ejecutará)."
+		else
+			info "  $archivo: no está en $DB_NAME; queda pendiente."
+		fi
+	done
 }
 
 # Ejecuta, en orden, las migraciones de database/migraciones/ que no estén registradas.
@@ -181,7 +220,7 @@ aplicar_migraciones() {
 	for archivo in "${pendientes[@]}"; do
 		nombre="$(basename "$archivo")"
 		info "Aplicando $nombre ..."
-		if ! sudo mysql --protocol=socket "$DB_NAME" < "$archivo"; then
+		if ! mysql_root "$DB_NAME" < "$archivo"; then
 			fallar "La migración $nombre falló y puede haber quedado a medias (MySQL no deshace los ALTER).
    Restaura el respaldo que se hizo justo antes con:
      $DEPLOY_DIR/restaurar.sh --produccion <archivo aqr-bd-...antes-de-actualizar.sql.gz>
@@ -197,14 +236,14 @@ aplicar_migraciones() {
 esperar_health() {
 	local _intento
 	for _intento in $(seq 1 30); do
-		if curl -fsS --max-time 5 "http://127.0.0.1:3000/api/health" >/dev/null 2>&1; then
-			ok "Health check: $(curl -fsS --max-time 5 http://127.0.0.1:3000/api/health)"
+		if curl -fsS --max-time 5 "http://127.0.0.1:$API_PORT/api/health" >/dev/null 2>&1; then
+			ok "Health check: $(curl -fsS --max-time 5 "http://127.0.0.1:$API_PORT/api/health")"
 			return 0
 		fi
 		sleep 1
 	done
-	aviso "La API no respondió bien en http://127.0.0.1:3000/api/health. Respuesta:"
-	curl -sS --max-time 5 "http://127.0.0.1:3000/api/health" >&2 || true
+	aviso "La API no respondió bien en http://127.0.0.1:$API_PORT/api/health. Respuesta:"
+	curl -sS --max-time 5 "http://127.0.0.1:$API_PORT/api/health" >&2 || true
 	printf '\n' >&2
 	aviso "Últimas líneas del log:"
 	pm2 logs "$PM2_APP" --lines 40 --nostream >&2 || true

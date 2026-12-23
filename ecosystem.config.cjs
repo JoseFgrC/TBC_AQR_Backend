@@ -2,7 +2,9 @@
 // No lleva secretos: el backend los lee del .env (chmod 600) de esta misma carpeta.
 module.exports = {
 	apps: [{
-		name: 'aqr-api',
+		// Una escuela por proceso: otra instalación en el mismo servidor usa otro nombre (PM2_APP, que
+		// deploy/03-backend.sh toma de instancia.env).
+		name: process.env.PM2_APP || 'aqr-api',
 		script: 'server.js',
 		// cwd fijo: dotenv busca .env y las fotos se guardan en ./uploads relativo a esta carpeta,
 		// aunque PM2 se arranque desde otro directorio o al reiniciar el servidor.
@@ -12,7 +14,9 @@ module.exports = {
 		exec_mode: 'fork',
 		instances: 1,
 		autorestart: true,
-		max_memory_restart: '300M',
+		// En la prueba de capacidad (2026-12-23) el backend llegó a ~340 MB con el panel generando PDF a la
+		// vez que los escaneos: con 300M PM2 lo habría reiniciado a media jornada.
+		max_memory_restart: '500M',
 		// Tiempo que PM2 espera el apagado ordenado (SIGINT) antes de matar el proceso; el backend
 		// se fuerza a salir a los 8 s (src/utils/shutdown.js).
 		kill_timeout: 10000,
