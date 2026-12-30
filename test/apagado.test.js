@@ -71,11 +71,16 @@ describe('createShutdown', () => {
 describe('server.js', () => {
 	test('con SIGTERM se detiene ordenadamente y sale con código 0', async () => {
 		const RAIZ = fileURLToPath(new URL('..', import.meta.url));
-		// cwd vacío: dotenv no lee tu .env. Sin token de Telegram y sin consultas: no toca MySQL.
+		// cwd vacío: dotenv no lee tu .env. Sin consultas no toca MySQL, y con TELEGRAM_POLLING=false el token
+		// falso (que producción exige) nunca llega a Telegram. Los demás valores también son falsos.
 		const vacia = fs.mkdtempSync(path.join(os.tmpdir(), 'aqr-apagado-'));
 		const hijo = spawn(process.execPath, [path.join(RAIZ, 'server.js')], {
 			cwd: vacia,
-			env: { PATH: process.env.PATH, JWT_SECRET: process.env.JWT_SECRET, HOST: '127.0.0.1', PORT: '0', NODE_ENV: 'production' },
+			env: {
+				PATH: process.env.PATH, JWT_SECRET: process.env.JWT_SECRET, HOST: '127.0.0.1', PORT: '0', NODE_ENV: 'production',
+				DB_USER: 'aqr_app', DB_PASSWORD: 'falsa', PUBLIC_URL: 'https://prueba.invalid', ALLOWED_ORIGINS: 'https://prueba.invalid',
+				TELEGRAM_BOT_TOKEN: '1234567890:AAH-token_de_prueba_que_no_existe_000', TELEGRAM_POLLING: 'false',
+			},
 		});
 		let salida = '';
 		hijo.stdout.on('data', d => { salida += d; });

@@ -130,6 +130,18 @@ env_set() {
 
 env_set_si_falta() { env_tiene "$1" || env_set "$1" "$2"; }
 
+# Variables sin las que el backend no arranca en producción (src/config/env.js: validateJwtSecret y
+# validateProductionEnv). Solo se revisan los NOMBRES; nunca se muestran los valores.
+ENV_OBLIGATORIAS=(JWT_SECRET DB_USER DB_PASSWORD PUBLIC_URL ALLOWED_ORIGINS TELEGRAM_BOT_TOKEN)
+revisar_env_produccion() {
+	local nombre
+	local -a faltan=()
+	for nombre in "${ENV_OBLIGATORIAS[@]}"; do env_tiene "$nombre" || faltan+=("$nombre"); done
+	[[ ${#faltan[@]} -eq 0 ]] || fallar "Al .env le faltan: ${faltan[*]}. Sin ellas el backend no arranca en producción.
+   Agrégalas a $ENV_FILE (deploy/PRODUCCION.md, paso 3) y vuelve a ejecutar."
+	ok "El .env tiene las variables obligatorias (${ENV_OBLIGATORIAS[*]})."
+}
+
 # Contraseña aleatoria apta para MySQL (incluso con validate_password) y para .env:
 # letras, números y un guion; sin comillas, espacios ni '#'.
 generar_password() {

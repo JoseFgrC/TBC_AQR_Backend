@@ -9,7 +9,7 @@
 #   2. Completa el .env con las mismas variables que .env.example: NODE_ENV, PORT, HOST=127.0.0.1,
 #      API_PREFIX, TRUST_PROXY=loopback, PUBLIC_URL y ALLOWED_ORIGINS con https://<dominio>,
 #      JWT_SECRET y ALUMNO_QR_SECRET (openssl rand -base64 48) y, si faltan, DB_POOL_SIZE, JWT_EXPIRES_IN y
-#      TELEGRAM_POLLING; pide TELEGRAM_BOT_TOKEN (oculto). Las credenciales de MySQL
+#      TELEGRAM_POLLING; pide TELEGRAM_BOT_TOKEN (oculto y obligatorio). Las credenciales de MySQL
 #      las pone 02-mysql.sh.
 #   3. Crea uploads/ (solo el usuario ubuntu puede leerla y escribirla).
 #   4. Arranca con PM2 (ecosystem.config.cjs), lo guarda y configura el arranque automático.
@@ -107,25 +107,20 @@ if env_tiene TELEGRAM_BOT_TOKEN; then
 	ok "TELEGRAM_BOT_TOKEN ya existe: se conserva."
 else
 	info "Token del bot de Telegram de PRODUCCIÓN (de @BotFather). No se mostrará al escribirlo."
-	info "Déjalo vacío para arrancar sin Telegram (sin avisos a padres)."
+	info "Es obligatorio: en producción el backend no arranca sin él (sin avisos a padres)."
 	read -rsp '    TELEGRAM_BOT_TOKEN: ' TOKEN_BOT
 	printf '\n'
-	if [[ -n $TOKEN_BOT ]]; then
-		[[ $TOKEN_BOT =~ ^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$ ]] || fallar "Ese token no tiene el formato de @BotFather (123456789:AA...)."
-		# El token va por stdin a curl (--config -), no en sus argumentos: no aparece en `ps`.
-		if RESPUESTA="$(printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$TOKEN_BOT" | curl -sS --max-time 15 --config -)" \
-			&& grep -q '"ok":true' <<<"$RESPUESTA"; then
-			ok "Telegram reconoce el token: bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$RESPUESTA")"
-		else
-			fallar "Telegram rechazó el token (o no hay salida a internet). Revísalo en @BotFather."
-		fi
-		env_set TELEGRAM_BOT_TOKEN "$TOKEN_BOT"
-		env_set TELEGRAM_POLLING true
+	[[ -n $TOKEN_BOT ]] || fallar "Falta el token. Crea el bot de producción en @BotFather (/newbot) y vuelve a ejecutar este script."
+	[[ $TOKEN_BOT =~ ^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$ ]] || fallar "Ese token no tiene el formato de @BotFather (123456789:AA...)."
+	# El token va por stdin a curl (--config -), no en sus argumentos: no aparece en `ps`.
+	if RESPUESTA="$(printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$TOKEN_BOT" | curl -sS --max-time 15 --config -)" \
+		&& grep -q '"ok":true' <<<"$RESPUESTA"; then
+		ok "Telegram reconoce el token: bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$RESPUESTA")"
 	else
-		aviso "Sin TELEGRAM_BOT_TOKEN: no habrá avisos a padres. Para agregarlo después, vuelve a"
-		info  "  ejecutar este script: mientras esté vacío lo volverá a pedir."
-		env_set TELEGRAM_BOT_TOKEN ''
+		fallar "Telegram rechazó el token (o no hay salida a internet). Revísalo en @BotFather."
 	fi
+	env_set TELEGRAM_BOT_TOKEN "$TOKEN_BOT"
+	env_set TELEGRAM_POLLING true
 	unset TOKEN_BOT RESPUESTA
 fi
 

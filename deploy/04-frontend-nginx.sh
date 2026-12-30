@@ -98,6 +98,8 @@ add_header Referrer-Policy "no-referrer" always;
 add_header X-Frame-Options "DENY" always;
 add_header Cross-Origin-Opener-Policy "same-origin" always;
 add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" always;
+# Sistema interno de la escuela: que ningún buscador lo indexe (además de robots.txt y la meta noindex).
+add_header X-Robots-Tag "noindex, nofollow" always;
 # worker-src blob: lo necesita el lector QR (crea su worker desde un Blob).
 # img-src data: para los QR que genera el backend. Si activas Cloudinary agrega https://res.cloudinary.com a img-src.
 add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests" always;
@@ -194,6 +196,11 @@ location ~ ^/(deploy|node_modules|src|database|scripts|test|tests|postman|dist|p
 }
 
 # --- Archivos de la app.
+# robots.txt (Disallow: /). Location exacta: gana a la regex que bloquea .txt.
+location = /robots.txt {
+	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
+	try_files \$uri =404;
+}
 # Siempre se revalidan: si se quedaran en caché, el celular no vería las actualizaciones.
 location = /index.html {
 	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
@@ -230,9 +237,10 @@ location ^~ /assets/ {
 	}
 	return 404;
 }
-# Íconos de la raíz.
+# Íconos de la raíz: se revalidan (ETag), así un ícono nuevo de la app no se queda con el viejo en caché.
 location ~* ^/[A-Za-z0-9._-]+\.(png|ico|svg)$ {
 	include $SNIPPETS/$INSTANCIA-cabeceras.conf;
+	add_header Cache-Control "no-cache" always;
 	try_files \$uri =404;
 }
 # Cualquier otra extensión: 404.
@@ -374,6 +382,7 @@ comprobar "/.env bloqueado" 404 /.env
 comprobar "/.git/config bloqueado" 404 /.git/config
 comprobar "/uploads/ sin listado" 404 /uploads/
 comprobar "/uploads/../.env bloqueado" 404 /uploads/../.env
+comprobar "robots.txt (no indexar)" 200 /robots.txt
 CODIGO_HTTP="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 "${RESOLVE[@]}" "http://$DOMINIO/x")"
 [[ $CODIGO_HTTP == "301 https://$DOMINIO/x" ]] && ok "http:// redirige a https:// ($CODIGO_HTTP)" \
 	|| fallar "http:// no redirige a https:// (respondió: $CODIGO_HTTP)"

@@ -12,7 +12,8 @@ export const subirLogo = async (req, res) => {
 export const quitarLogo = async (_req, res) => success(res, await EscuelaService.quitarLogo(), 'Logo quitado');
 
 // Manifest de la PWA con el nombre de la BD (el que genera Vite es fijo al compilar). Los íconos son
-// los del frontend. Se puede guardar en caché 10 min: no tiene datos privados.
+// archivos fijos de public/ del frontend (el logo de "Datos de la escuela" solo se usa dentro de la app).
+// Se puede guardar en caché 10 min: no tiene datos privados.
 export const manifest = async (_req, res) => {
 	const { nombre, nombre_corto } = await EscuelaService.publicos();
 	res.type('application/manifest+json').set('Cache-Control', 'public, max-age=600').send(JSON.stringify({
@@ -27,10 +28,9 @@ export const manifest = async (_req, res) => {
 		background_color: '#f3f7ef',
 		theme_color: '#008544',
 		icons: [
-			{ src: '/pwa-64x64.png', sizes: '64x64', type: 'image/png' },
-			{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-			{ src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-			{ src: '/maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+			{ src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+			{ src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+			{ src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
 		],
 	}));
 };

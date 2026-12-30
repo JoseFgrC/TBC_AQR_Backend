@@ -23,6 +23,7 @@ si algo falla y **se pueden ejecutar varias veces** sin romper nada.
 | `traer-respaldos.sh <usuario@servidor>` | **laptop** | Copia los respaldos del servidor a la laptop (sección 6b) |
 | `verificar-seguridad.sh <dominio>` | **Tu laptop** | Pruebas de seguridad contra el servidor real (OK/FALLA/AVISO) |
 | `lib.sh` | — | Funciones comunes (no se ejecuta sola) |
+| `PRODUCCION.md` | — | Lista paso a paso para el día de la subida (VM nueva o servidor existente) |
 | `../ecosystem.config.cjs` | — | Configuración de PM2 (1 proceso, `NODE_ENV=production`, `TZ`) |
 
 ---
@@ -120,7 +121,7 @@ git clone https://github.com/JoseFgrC/TBC_AQR_Frontend.git ~/TBC_AQR_Frontend
 
 ~/TBC_AQR_Backend/deploy/02-mysql.sh
 ~/TBC_AQR_Backend/deploy/03-backend.sh tbc-aqr.duckdns.org
-#  Pide el token del bot de PRODUCCIÓN (oculto) y el nombre de la escuela.
+#  Pide el token del bot de PRODUCCIÓN (oculto y obligatorio). El nombre de la escuela se edita en el panel.
 #  Te muestra el comando sudo de "pm2 startup" y pregunta si lo ejecuta.
 
 # Crear la directora (una sola vez); pide la contraseña dos veces sin mostrarla:
@@ -264,6 +265,15 @@ Memoria en reposo medida en local el 2026-12-23 (sin peticiones):
 ## 7. Actualizaciones
 
 Antes de actualizar, desde tu laptop: `deploy/traer-respaldos.sh ubuntu@<tu-dominio>` (sección 6b).
+
+Desde 2026-12-29 el backend **no arranca en producción** si al `.env` le falta `JWT_SECRET`, `DB_USER` (no root),
+`DB_PASSWORD`, `PUBLIC_URL` (https), `ALLOWED_ORIGINS` o `TELEGRAM_BOT_TOKEN`. `actualizar.sh` lo revisa antes de
+respaldar o migrar, pero la primera vez corre la versión anterior del script: revísalo tú antes (solo cuenta, sin
+mostrar valores; debe decir 6):
+
+```bash
+grep -cE '^(JWT_SECRET|DB_USER|DB_PASSWORD|PUBLIC_URL|ALLOWED_ORIGINS|TELEGRAM_BOT_TOKEN)=.+' ~/TBC_AQR_Backend/.env
+```
 
 ```bash
 ~/TBC_AQR_Backend/deploy/actualizar.sh
