@@ -45,6 +45,12 @@ describe('datos de la escuela', () => {
 		assert.equal(manifest.name, ESCUELA_BD.nombre);
 		assert.equal(manifest.short_name, 'TBC 7');
 		assert.equal(manifest.start_url, '/');
+		// Íconos fijos de la app (public/ del frontend); el logo subido en "Datos de la escuela" no se usa aquí.
+		assert.deepEqual(manifest.icons, [
+			{ src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+			{ src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+			{ src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+		]);
 	});
 
 	test('PUT /api/escuela valida nombre, nombre corto, CCT y turno', async () => {

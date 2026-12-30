@@ -4,6 +4,7 @@
 #   Uso (como ubuntu, SIN sudo):  ~/TBC_AQR_Backend/deploy/actualizar.sh [--forzar]
 #
 # Qué hace, en este orden (se detiene en el primer error):
+#   0. Comprueba que el .env tenga las variables obligatorias en producción (sin mostrar valores).
 #   1. Comprueba que los dos repos no tengan cambios locales y que el pull sea fast-forward.
 #   2. Respaldo de la base y las fotos (05-respaldo.sh --etiqueta antes-de-actualizar).
 #   3. git pull --ff-only en el backend y en el frontend.
@@ -28,6 +29,8 @@ requiere_sudo
 PUBLIC_URL="$(env_get PUBLIC_URL)"
 [[ $PUBLIC_URL == https://* ]] || fallar "PUBLIC_URL del .env no es https://<dominio>. ¿Se ejecutó 03-backend.sh?"
 validar_dominio "${PUBLIC_URL#https://}"
+# Antes de respaldar, migrar o reiniciar: si el backend nuevo no va a arrancar, no se toca nada.
+revisar_env_produccion
 
 # ---------------------------------------------------------------------------
 paso "1/8 Revisando los repositorios"

@@ -43,7 +43,27 @@ export const validateQrSecret = (value, jwtSecret) => {
 	return secret;
 };
 
+// En producción no se arranca "a medias": sin estas variables el backend entraría a MySQL como root sin
+// contraseña, guardaría fotos con URLs de localhost, rechazaría el dominio por CORS o no avisaría a los padres.
+// Solo se nombran las variables, nunca sus valores. ALUMNO_QR_SECRET y SMTP_* son opcionales (ver arriba y abajo).
+export const validateProductionEnv = vars => {
+	if (vars.NODE_ENV !== 'production') return;
+	const valor = nombre => String(vars[nombre] ?? '').trim();
+	const problemas = [
+		!valor('DB_USER') || valor('DB_USER') === 'root' ? 'DB_USER (el usuario de la app, no root)' : null,
+		!valor('DB_PASSWORD') ? 'DB_PASSWORD' : null,
+		!/^https:\/\/\S+$/.test(valor('PUBLIC_URL')) ? 'PUBLIC_URL (https://tu-dominio)' : null,
+		!valor('ALLOWED_ORIGINS') ? 'ALLOWED_ORIGINS (https://tu-dominio)' : null,
+		!valor('TELEGRAM_BOT_TOKEN') ? 'TELEGRAM_BOT_TOKEN (bot de producción de @BotFather)' : null,
+	].filter(Boolean);
+	if (problemas.length) {
+		throw new Error(`El servidor no arranca en producción: faltan o no sirven ${problemas.join(', ')}. `
+			+ 'Complétalas en el .env (ver .env.example y deploy/README.md) y vuelve a arrancar.');
+	}
+};
+
 const jwtSecret = validateJwtSecret(process.env.JWT_SECRET);
+validateProductionEnv(process.env);
 
 export const env = {
 	nodeEnv: process.env.NODE_ENV || 'development',

@@ -16,3 +16,13 @@ muestras/
 
 # Parámetros de una instalación adicional (deploy/instancia.env.example)
 instancia.env
+
+# Temporales, logs y archivos del sistema o del editor
+*.log
+*.tmp
+*.swp
+*~
+.DS_Store
+.vscode/
+.idea/
+coverage/

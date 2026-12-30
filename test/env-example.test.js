@@ -30,6 +30,12 @@ test('cada process.env.X del código está en .env.example', () => {
 	assert.deepEqual(faltan, []);
 });
 
+test('cada variable de .env.example la lee el código (sin sobrantes como SCHOOL_NAME)', () => {
+	const codigo = [...archivosJs('src'), ...archivosJs('scripts'), 'server.js'].map(leer).join('\n');
+	const sobran = [...variables.keys()].filter(nombre => !codigo.includes(`process.env.${nombre}`));
+	assert.deepEqual(sobran, []);
+});
+
 test('cada variable lleva un comentario justo arriba', () => {
 	const sinComentario = lineas.flatMap((linea, i) => {
 		const m = /^([A-Z_]+)=/.exec(linea);
