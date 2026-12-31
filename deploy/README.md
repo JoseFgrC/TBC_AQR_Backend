@@ -16,7 +16,8 @@ si algo falla y **se pueden ejecutar varias veces** sin romper nada.
 | `02-mysql.sh` | VM | bind-address, zona horaria de MySQL, endurecimiento, `schema.sql`, usuarios `aqr_app` y `aqr_respaldo` |
 | `03-backend.sh <dominio>` | VM | `npm ci`, `.env`, `uploads/`, PM2 y arranque automático, health check |
 | `04-frontend-nginx.sh <dominio> [correo]` | VM | Build del frontend, `/var/www/aqr`, Nginx, certificado HTTPS |
-| `05-respaldo.sh [--instalar-cron]` | VM | Respaldo de la BD y las fotos (14 días); cron diario a las 23:30 |
+| `05-respaldo.sh [--instalar-cron]` | VM | Respaldo de la BD y las fotos (14 días); cron diario a las 23:30 y limpieza de datos diaria a las 4:00 |
+| `limpieza-datos.sh [--simular]` | VM | Conservación de datos del aviso de privacidad: respalda y borra lo vencido de las bajas (sección 6d) |
 | `restaurar.sh [--produccion] <respaldo>` | VM | Prueba de restauración en una base aparte, o restauración real |
 | `actualizar.sh [--forzar]` | VM | `git pull`, respaldo, migraciones, reinicio y publicación del frontend |
 | `instancia.env.example` | VM | Parámetros de otra escuela en el mismo servidor (sección 8b) |
@@ -226,6 +227,33 @@ ssh ubuntu@<tu-dominio>
 ~/TBC_AQR_Backend/deploy/restaurar.sh --produccion ~/respaldos/aqr-bd-AAAAMMDD-HHMMSS.sql.gz ~/respaldos/aqr-uploads-AAAAMMDD-HHMMSS.tar.gz
 ```
 
+## 6d. Conservación de datos (lo que promete el aviso de privacidad)
+
+`limpieza-datos.sh` corre solo cada día a las 4:00 (lo programa `05-respaldo.sh --instalar-cron`), para que ningún plazo se
+pase más de un día. De los alumnos
+dados de baja o egresados (nunca de los activos) borra:
+
+- a los **30 días** de la baja: su foto, su cuenta del portal y el vínculo con sus tutores (el tutor que se queda sin alumnos
+  se borra; uno con otros hijos activos conserva su Telegram);
+- al **año** de la baja: su asistencia, sus calificaciones (con su historial) y al alumno.
+
+Primero revisa si hay algo vencido; si no, termina sin respaldar ni borrar ("Nada vencido hoy"). Si hay, antes de borrar
+hace un respaldo de la BD y de las fotos locales (`aqr-bd-...-antes-de-limpieza.sql.gz` en `~/respaldos`); si cualquier
+parte del respaldo falla, no borra nada. Las fotos se guardan en `uploads/` del servidor y entran en ese respaldo (Cloudinary es opcional y está desactivado; si se activara con `FOTOS_CLOUDINARY=true`, sus fotos no entrarían en ningún respaldo). Si hay fotos que borrar y no existe la carpeta de fotos (`UPLOADS_DIR` mal configurado), se detiene con un `ERROR` antes de respaldar o borrar. Cada alumno se borra en su propia transacción y se vuelve a revisar justo antes (si lo reactivaron, se omite). El log
+(ids y conteos, sin nombres) queda en `~/respaldos/limpieza.log`. Si una foto no se pudo borrar (Cloudinary caído, permisos),
+el log dice `ERROR: no se pudo borrar la foto de los alumnos ...` y el script termina con error: bórrala a mano, porque su
+URL ya no está en la BD y la siguiente corrida no la vuelve a intentar. Toda falla deja una línea con `ERROR` en el log; si
+falla a la mitad, el log ya tiene el plan y dice lo que alcanzó a borrar.
+
+```bash
+~/TBC_AQR_Backend/deploy/limpieza-datos.sh --simular   # qué borraría hoy, sin tocar nada (también queda en el log)
+~/TBC_AQR_Backend/deploy/limpieza-datos.sh             # respaldar y borrar ahora
+```
+
+**Egreso.** Quien termina el 6° semestre se da de baja en *Alumnos* eligiendo el motivo *Terminó el 6° semestre (egresó)*: en
+la lista aparece como "Egresó" y sigue los mismos plazos. Si un alumno regresa, reactívalo antes de los 30 días.
+Las bajas sin fecha (de antes de diciembre de 2026) no se tocan: la simulación las avisa para revisarlas a mano.
+
 ## 6c. Tamaño de la VM (y las vacaciones)
 
 Oracle puede **reclamar una VM Always Free inactiva**: si durante 7 días el CPU (percentil 95), la red y la
@@ -311,6 +339,23 @@ check por HTTPS. Si cambió `deploy/04-frontend-nginx.sh`, te avisa para volver 
   Telebachillerato; la directora la ajusta en *Datos de la escuela*), agrega `admins.debe_cambiar_password`
   (contraseñas temporales) y actualiza 4 procedimientos de `admins`. No cambia datos. Se puede correr más
   de una vez. Después de aplicarla, `SCHOOL_NAME` del `.env` ya no se usa (puedes borrarlo).
+
+- `2026-12-30_semestres.sql`: "Ciclo" pasa a llamarse Semestre (la tabla sigue siendo `ciclos`, con `fecha_inicio`,
+  `fecha_fin` y `estado`: actual, próximo o terminado; un solo actual garantizado por un índice único). Crea `ciclo_materias`
+  (materias por grupo EN CADA semestre), copia ahí `materia_grupos` para cada semestre existente y borra `materia_grupos`
+  solo si la copia quedó completa. El semestre más reciente queda como actual. No cambia calificaciones ni historial. Se puede
+  correr más de una vez. Para volver atrás: código anterior **y** respaldo.
+
+- `2026-12-31_conservacion.sql`: agrega `alumnos.motivo_baja` (`baja` o `egreso`; las bajas que ya había quedan como `baja`)
+  y actualiza `sp_listar_alumnos`. No borra nada (la limpieza la hace `limpieza-datos.sh`, sección 6d). Se puede correr más
+  de una vez. Para volver atrás: código anterior (la columna sobrante no estorba).
+
+- `2026-12-31_inscripciones.sql`: crea `inscripciones` (en qué grupo estuvo cada alumno en cada semestre) para que boletas,
+  reportes, PDF, captura y portal de un semestre pasado usen el grupo de ESE semestre. La llena con el grupo en el que se le
+  calificó en cada semestre y, en el actual y los próximos, con el grupo de hoy de los activos; al final muestra
+  `inscripciones_pendientes_de_revisar` (debe ser 0). Actualiza 11 procedimientos (`sp_mover_alumnos` recibe un tercer
+  parámetro). No cambia calificaciones, asistencias ni alumnos. Se puede correr más de una vez. Para volver atrás: código
+  anterior **y** respaldo.
 
 #### Portal del alumno: variable `ALUMNO_QR_SECRET`
 

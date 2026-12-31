@@ -14,7 +14,8 @@ const { notifyTutors } = await import('../src/modules/asistencias/asistencias.se
 const cola = await import('../src/modules/asistencias/avisos.cola.js');
 const qr = await import('../src/modules/portal/qr-dinamico.js');
 const logic = await import('../src/modules/portal/cuentas.logic.js');
-const { default: PortalService, promedio } = await import('../src/modules/portal/portal.service.js');
+const { default: PortalService } = await import('../src/modules/portal/portal.service.js');
+const { promedio } = await import('../src/modules/calificaciones/calificaciones.service.js');
 const { validateQrSecret } = await import('../src/config/env.js');
 const { logger } = await import('../src/utils/logger.js');
 
@@ -307,8 +308,9 @@ describe('avisos del escaneo: reintentos y 1 mensaje por segundo por chat', () =
 
 // ---------- Calificaciones del portal ----------
 describe('calificaciones del alumno: solo parciales cerrados', () => {
-	const CICLOS = [[
-		{ id: 2, nombre: 'Semestre 2026-B' }, { id: 1, nombre: 'Semestre 2026-A' },
+	// Lo que devuelve sp_semestres_alumno: el actual y los terminados con calificaciones (nunca los próximos).
+	const SEMESTRES = [[
+		{ id: 2, nombre: 'Semestre 2026-B', estado: 'actual' }, { id: 1, nombre: 'Semestre 2026-A', estado: 'terminado' },
 	], [
 		{ id: 21, id_ciclo: 2, numero: 1, nombre: 'Parcial 1', abierto: 0 },
 		{ id: 22, id_ciclo: 2, numero: 2, nombre: 'Parcial 2', abierto: 0 },
@@ -322,7 +324,7 @@ describe('calificaciones del alumno: solo parciales cerrados', () => {
 		{ id: 2, nombre: 'Matemáticas', p1: '6.0', p2: null, p3: null },
 	]];
 	const bd = () => createBd(async (sql, params) => {
-		if (sql.startsWith('CALL sp_listar_ciclos')) return [CICLOS];
+		if (sql.startsWith('CALL sp_semestres_alumno')) { assert.equal(params[0], 7, 'el id sale del token'); return [SEMESTRES]; }
 		if (sql.startsWith('CALL sp_boleta_calificaciones')) { assert.equal(params[0], 7, 'el id sale del token'); return [BOLETA]; }
 		throw new Error(`inesperada: ${sql}`);
 	});
@@ -330,7 +332,8 @@ describe('calificaciones del alumno: solo parciales cerrados', () => {
 	test('el parcial abierto no se ve ni cuenta: queda Pendiente aunque esté capturado', async () => {
 		mock.method(db, 'query', bd().query);
 		const data = await PortalService.calificaciones({ id: 7 });
-		assert.equal(data.ciclo.id, 2, 'por defecto el ciclo más reciente');
+		assert.deepEqual(data.semestre, { id: 2, nombre: 'Semestre 2026-B', estado: 'actual' }, 'por defecto el semestre actual');
+		assert.deepEqual(data.semestres.map(s => s.id), [2, 1]);
 		assert.deepEqual(data.parciales.map(p => p.cerrado), [true, true, false]);
 		const espanol = data.materias.find(m => m.nombre === 'Español');
 		assert.deepEqual(espanol.parciales, [8, 8, null]);
@@ -342,8 +345,30 @@ describe('calificaciones del alumno: solo parciales cerrados', () => {
 
 	test('con los 3 cerrados aplica la regla del panel (suma >= 24)', async () => {
 		mock.method(db, 'query', bd().query);
-		const data = await PortalService.calificaciones({ id: 7 }, { id_ciclo: 1 });
+		const data = await PortalService.calificaciones({ id: 7 }, { id_semestre: 1 });
 		assert.equal(data.materias.find(m => m.nombre === 'Español').estado, 'Aprobada');
+	});
+
+	test('semestre terminado: las materias de su grupo de ESE semestre, también las no capturadas (Pendiente)', async () => {
+		mock.method(db, 'query', async sql => {
+			if (sql.startsWith('CALL sp_semestres_alumno')) return [SEMESTRES];
+			return [[[{ id: 7 }], [{ id: 1 }], [
+				{ id: 1, nombre: 'Español', p1: '8.0', p2: '8.0', p3: '9.5' },
+				{ id: 5, nombre: 'Inglés', p1: null, p2: null, p3: null },
+			]]];
+		});
+		const data = await PortalService.calificaciones({ id: 7 }, { id_semestre: 1 });
+		assert.deepEqual(data.materias.map(m => m.nombre), ['Español', 'Inglés']);
+		assert.equal(data.resumen.pendientes, 1);
+	});
+
+	test('devuelve el grupo de ESE semestre (inscripciones, vía sp_boleta_calificaciones) para el encabezado de su boleta', async () => {
+		mock.method(db, 'query', async sql => {
+			if (sql.startsWith('CALL sp_semestres_alumno')) return [SEMESTRES];
+			return [[[{ id: 7, grado: '1°' }], [{ id: 1 }], BOLETA[2]]];
+		});
+		const data = await PortalService.calificaciones({ id: 7, grupo: '2°' }, { id_semestre: 1 });
+		assert.equal(data.grupo, '1°');
 	});
 
 	test('promedio sin redondear', () => {
@@ -351,13 +376,26 @@ describe('calificaciones del alumno: solo parciales cerrados', () => {
 		assert.equal(promedio([{ parciales: [null] }]), null);
 	});
 
-	test('GET /api/alumno/calificaciones con id_ciclo inválido -> 400 (con sesión de alumno)', async () => {
+	test('un semestre que no está en su lista (próximo o sin calificaciones) -> 404, sin consultar su boleta', async () => {
+		const consultas = bd();
+		mock.method(db, 'query', consultas.query);
+		await assert.rejects(PortalService.calificaciones({ id: 7 }, { id_semestre: 99 }), { statusCode: 404, message: 'Semestre no encontrado' });
+		assert.ok(!consultas.consultas.some(c => c.sql.startsWith('CALL sp_boleta_calificaciones')));
+	});
+
+	test('sin semestres visibles: lista vacía y sin semestre', async () => {
+		mock.method(db, 'query', async () => [[[], []]]);
+		const data = await PortalService.calificaciones({ id: 7 });
+		assert.deepEqual({ semestres: data.semestres, semestre: data.semestre, materias: data.materias }, { semestres: [], semestre: null, materias: [] });
+	});
+
+	test('GET /api/alumno/calificaciones con id_semestre inválido -> 400 (con sesión de alumno)', async () => {
 		const { signAlumnoToken } = await import('../src/middlewares/alumno-auth.middlewares.js');
 		mock.method(db, 'query', async sql => {
 			if (/FROM alumno_cuentas c JOIN alumnos a/.test(sql)) return [[{ id_alumno: 7, numero: '123456', token_version: 0, activo: 1, activada: 1, nombre: 'Ana', alumno_activo: 1 }], {}];
 			throw new Error(`inesperada: ${sql}`);
 		});
-		const res = await inject(app, { url: '/api/alumno/calificaciones?id_ciclo=abc', remoteAddress: nuevaIp(), headers: { authorization: `Bearer ${signAlumnoToken({ id_alumno: 7, token_version: 0 })}` } });
+		const res = await inject(app, { url: '/api/alumno/calificaciones?id_semestre=abc', remoteAddress: nuevaIp(), headers: { authorization: `Bearer ${signAlumnoToken({ id_alumno: 7, token_version: 0 })}` } });
 		assert.equal(res.status, 400);
 		assert.equal(res.headers['cache-control'], 'no-store');
 	});

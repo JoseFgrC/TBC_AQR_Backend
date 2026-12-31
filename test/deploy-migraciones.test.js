@@ -47,7 +47,7 @@ test('migración sin tabla propia: incluida si existe la tabla de una migración
 
 test('BD recién creada por 02-mysql.sh: todas las migraciones de schema.sql quedan incluidas', () => {
 	const salida = correr([], 'BD_RECIEN_CREADA=1; asegurar_tabla_migraciones');
-	for (const archivo of ['2026-12-20_calificaciones', '2026-12-21_sesiones_y_bajas', '2026-12-22_grupos', '2026-12-22_portal_alumno', '2026-12-23_escuela_y_cuentas']) {
+	for (const archivo of ['2026-12-20_calificaciones', '2026-12-21_sesiones_y_bajas', '2026-12-22_grupos', '2026-12-22_portal_alumno', '2026-12-23_escuela_y_cuentas', '2026-12-30_semestres']) {
 		assert.match(salida, new RegExp(`VALUES \\('${archivo}\\.sql'`), archivo);
 	}
 });
@@ -55,4 +55,24 @@ test('BD recién creada por 02-mysql.sh: todas las migraciones de schema.sql que
 test('BD vieja sin las tablas posteriores: la migración sin tabla sigue pendiente', () => {
 	const salida = correr(['admins', 'admin_codigos', 'ciclos'], 'asegurar_tabla_migraciones');
 	assert.doesNotMatch(salida, /VALUES \('2026-12-21_sesiones_y_bajas\.sql'/);
+});
+
+// 2026-12-30: el servidor actual (con escuela, sin ciclo_materias) debe ejecutar la migración de semestres;
+// una BD creada con el schema.sql nuevo la da por incluida.
+test('semestres: pendiente en el servidor actual e incluida en una BD con ciclo_materias', () => {
+	const actual = correr(['admins', 'admin_codigos', 'ciclos', 'grupos', 'alumno_cuentas', 'escuela'], 'asegurar_tabla_migraciones');
+	assert.doesNotMatch(actual, /VALUES \('2026-12-30_semestres\.sql'/);
+	const nueva = correr(['admins', 'admin_codigos', 'ciclos', 'grupos', 'alumno_cuentas', 'escuela', 'ciclo_materias'], 'asegurar_tabla_migraciones');
+	assert.match(nueva, /VALUES \('2026-12-30_semestres\.sql'/);
+});
+
+// 2026-12-31: inscripciones (grupo del alumno por semestre). Pendiente en una BD sin la tabla; incluida en una BD
+// creada con el schema.sql nuevo. La de conservación (sin tabla propia) queda incluida si existe la posterior.
+test('inscripciones: pendiente sin la tabla e incluida con ella (y con ella también conservación)', () => {
+	const base = ['admins', 'admin_codigos', 'ciclos', 'grupos', 'alumno_cuentas', 'escuela', 'ciclo_materias'];
+	const vieja = correr(base, 'asegurar_tabla_migraciones');
+	assert.doesNotMatch(vieja, /VALUES \('2026-12-31_inscripciones\.sql'/);
+	const nueva = correr([...base, 'inscripciones'], 'asegurar_tabla_migraciones');
+	assert.match(nueva, /VALUES \('2026-12-31_inscripciones\.sql'/);
+	assert.match(nueva, /VALUES \('2026-12-31_conservacion\.sql'/);
 });

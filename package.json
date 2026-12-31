@@ -6,7 +6,8 @@
     "check": "node --check server.js",
     "test": "node --test \"test/**/*.test.js\"",
     "crear-admin": "node scripts/crear-admin.js",
-    "restablecer-password": "node scripts/restablecer-password.js"
+    "restablecer-password": "node scripts/restablecer-password.js",
+    "limpieza-datos": "node scripts/limpieza-datos.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

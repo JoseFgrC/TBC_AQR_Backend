@@ -23,6 +23,6 @@ test('CSV de asistencia: "Elena Paz (baja)"', () => {
 
 test('CSV de calificaciones: "Elena Paz (baja)"', () => {
 	const materia = { id: 1, nombre: 'Matemáticas', parciales: [8, 9, null], suma: 17, estado: 'Pendiente' };
-	const csv = generateGradesCsv({ grado: '2°B', ciclo: { nombre: 'Semestre' }, materias: [{ id: 1, nombre: 'Matemáticas' }], alumnos: [{ id: 5, nombre: 'Elena Paz', baja: true, materias: [materia] }] }).toString('utf8');
+	const csv = generateGradesCsv({ grado: '2°B', semestre: { nombre: 'Semestre' }, materias: [{ id: 1, nombre: 'Matemáticas' }], alumnos: [{ id: 5, nombre: 'Elena Paz', baja: true, materias: [materia] }] }).toString('utf8');
 	assert.match(csv, /Elena Paz \(baja\)/);
 });

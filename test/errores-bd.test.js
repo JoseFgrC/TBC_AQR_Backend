@@ -21,7 +21,7 @@ for (const [code, sqlMessage] of [
 		mock.method(db, 'query', bd.query);
 		const errores = [];
 		mock.method(console, 'error', (...args) => errores.push(args.join(' ')));
-		const res = await inject(app, { url: '/api/calificaciones/ciclos', headers: auth('directora') });
+		const res = await inject(app, { url: '/api/calificaciones/semestres', headers: auth('directora') });
 		assert.equal(res.status, 503);
 		assert.match(res.json.message, /actualiz/i);
 		assert.doesNotMatch(res.json.message, /sp_|TBC_AQR|ciclos|token_version/);

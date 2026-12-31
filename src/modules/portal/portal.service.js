@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { db } from '../../config/db.js';
 import EscuelaService from '../escuela/escuela.service.js';
 import { AppError } from '../../middlewares/error.middlewares.js';
-import CalificacionesService, { estadoMateria } from '../calificaciones/calificaciones.service.js';
+import { estadoMateria, parcialesDe, resumenDe, semestresConPeriodos, semestrePorDefecto } from '../calificaciones/calificaciones.service.js';
 import { createQrDinamico, enabled as qrEnabled, VIGENCIA_S } from './qr-dinamico.js';
 
 // Motivo de fn_motivo_sin_clases para un día de la semana sin horario.
@@ -11,21 +11,6 @@ const SIN_HORARIO = 'Sin clases este día';
 export const QR_NO_DISPONIBLE = 'La credencial del celular no está disponible. Usa tu credencial impresa.';
 
 const toNumber = value => (value === null || value === undefined ? null : Number(value));
-
-// Promedio de las calificaciones visibles, en décimas y sin redondear (igual que la regla de aprobación).
-export const promedio = materias => {
-	const notas = materias.flatMap(materia => materia.parciales).filter(value => value !== null);
-	if (!notas.length) return null;
-	const decimas = notas.reduce((total, value) => total + Math.round(value * 10), 0);
-	return Math.floor(decimas / notas.length) / 10;
-};
-
-const resumenDe = materias => ({
-	promedio: promedio(materias),
-	aprobadas: materias.filter(m => m.estado === 'Aprobada').length,
-	reprobadas: materias.filter(m => m.estado === 'Reprobada').length,
-	pendientes: materias.filter(m => m.estado === 'Pendiente').length,
-});
 
 export default class PortalService {
 	// QR firmado que vence en 30 s. Nunca se guarda: cada vez se genera uno nuevo.
@@ -44,25 +29,26 @@ export default class PortalService {
 		};
 	}
 
-	// Calificaciones de un ciclo (por defecto el más reciente). Solo los parciales CERRADOS: los abiertos
-	// salen como "en captura" (null) y no cuentan para el estado ni el promedio.
-	static async calificaciones(alumno, { id_ciclo } = {}) {
-		const ciclos = await CalificacionesService.listCiclos();
-		if (!ciclos.length) return { ciclos: [], ciclo: null, parciales: [], materias: [], resumen: resumenDe([]) };
-		const ciclo = id_ciclo ? ciclos.find(item => item.id === Number(id_ciclo)) : ciclos[0];
-		if (!ciclo) throw new AppError('Ciclo no encontrado', 404);
-		const parciales = [1, 2, 3].map(numero => {
-			const periodo = ciclo.periodos.find(item => item.numero === numero);
-			return { numero, nombre: periodo?.nombre ?? `Parcial ${numero}`, cerrado: Boolean(periodo) && !Number(periodo.abierto) };
-		});
-		const [result] = await db.query('CALL sp_boleta_calificaciones(?, ?)', [alumno.id, ciclo.id]);
+	// Calificaciones de un semestre: por defecto el actual; se puede elegir uno anterior en el que tenga
+	// calificaciones (sp_semestres_alumno; nunca los próximos). Solo los parciales CERRADOS: los abiertos salen
+	// como "en captura" (null) y no cuentan para el estado ni el promedio. El alumno sale del token.
+	static async calificaciones(alumno, { id_semestre } = {}) {
+		const [lista] = await db.query('CALL sp_semestres_alumno(?)', [alumno.id]);
+		const semestres = semestresConPeriodos(lista);
+		if (!semestres.length) return { semestres: [], semestre: null, grupo: alumno.grupo ?? null, parciales: [], materias: [], resumen: resumenDe([]) };
+		const semestre = id_semestre ? semestres.find(item => item.id === Number(id_semestre)) : semestrePorDefecto(semestres);
+		if (!semestre) throw new AppError('Semestre no encontrado', 404);
+		const parciales = parcialesDe(semestre);
+		const [result] = await db.query('CALL sp_boleta_calificaciones(?, ?)', [alumno.id, semestre.id]);
 		const materias = result[2].map(row => {
 			const visibles = [row.p1, row.p2, row.p3].map((value, i) => (parciales[i].cerrado ? toNumber(value) : null));
 			return { id: row.id, nombre: row.nombre, ...estadoMateria(visibles) };
 		});
 		return {
-			ciclos: ciclos.map(({ id, nombre }) => ({ id, nombre })),
-			ciclo: { id: ciclo.id, nombre: ciclo.nombre },
+			semestres: semestres.map(({ id, nombre, estado }) => ({ id, nombre, estado })),
+			semestre: { id: semestre.id, nombre: semestre.nombre, estado: semestre.estado },
+			// Grupo en el que estuvo en ESE semestre (inscripciones): el de su boleta, no necesariamente el de hoy.
+			grupo: result[0][0]?.grado ?? null,
 			parciales,
 			materias,
 			resumen: resumenDe(materias),

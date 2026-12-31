@@ -86,7 +86,7 @@ describe('mover y promover', () => {
 		const bd = conBd();
 		const res = await pedir('POST', '/api/grupos/mover', { alumnos: [10, 10, 11], id_grupo: 4 });
 		assert.equal(res.status, 200, res.text);
-		assert.deepEqual(bd.consultas[0].params, ['[10,11]', 4]);
+		assert.deepEqual(bd.consultas[0].params, ['[10,11]', 4, false]);
 	});
 
 	test('mover sin alumnos -> 400', async () => {
@@ -105,7 +105,15 @@ describe('mover y promover', () => {
 		const bd = conBd();
 		assert.equal((await pedir('POST', '/api/grupos/3/promover', { id_grupo: 4 })).status, 200);
 		const mover = bd.consultas.find(c => c.sql.startsWith('CALL sp_mover_alumnos'));
-		assert.deepEqual(mover.params, ['[10]', 4]);
+		assert.deepEqual(mover.params, ['[10]', 4, true], 'promoción: quien tiene calificaciones en el actual conserva ese grupo');
+	});
+
+	test('mover es una corrección (también cambia el grupo del semestre actual) y devuelve cuántos conservan su grupo', async () => {
+		const bd = conBd(async sql => (sql.startsWith('CALL sp_mover_alumnos') ? [[[{ movidos: 1, conservan_grupo: 0 }], {}]] : [[[]]]));
+		const res = await pedir('POST', '/api/grupos/mover', { alumnos: [10], id_grupo: 4 });
+		assert.equal(res.status, 200, res.text);
+		assert.deepEqual(bd.consultas.find(c => c.sql.startsWith('CALL sp_mover_alumnos')).params, ['[10]', 4, false]);
+		assert.deepEqual(res.json.data, { movidos: 1, conservan_grupo: 0 });
 	});
 
 	test('promover al mismo grupo -> 400', async () => {

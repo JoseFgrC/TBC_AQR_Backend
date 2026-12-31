@@ -161,7 +161,37 @@ describe('deletePhoto', () => {
 		assert.ok(fs.existsSync(fuera));
 	});
 
-	test('si el archivo ya no existe, no lanza', async () => {
-		assert.equal(await deletePhoto('/uploads/alumnos/no-existe.jpg'), false);
+	test('si el archivo ya no existe, no lanza y cuenta como borrada (la limpieza de datos no la reporta)', async () => {
+		assert.equal(await deletePhoto('/uploads/alumnos/no-existe.jpg'), true);
+	});
+});
+
+// 2026-12-31: las fotos se guardan en uploads/ del servidor (en México y dentro del respaldo diario). Cloudinary
+// queda desactivado aunque el .env tenga sus credenciales; solo se usa con FOTOS_CLOUDINARY=true explícito.
+describe('Cloudinary opcional y desactivado por defecto', () => {
+	const credenciales = { cloudName: 'c', apiKey: 'k', apiSecret: 's' };
+	test('con credenciales pero sin FOTOS_CLOUDINARY=true: fotos locales', async () => {
+		const { cloudinaryActivo } = await import('../src/modules/alumnos/fotos.service.js');
+		assert.equal(cloudinaryActivo({ ...credenciales, enabled: false }), false);
+		assert.equal(cloudinaryActivo({ ...credenciales }), false);
+	});
+	test('solo con FOTOS_CLOUDINARY=true y las tres credenciales', async () => {
+		const { cloudinaryActivo } = await import('../src/modules/alumnos/fotos.service.js');
+		assert.equal(cloudinaryActivo({ ...credenciales, enabled: true }), true);
+		assert.equal(cloudinaryActivo({ cloudName: 'c', apiKey: 'k', enabled: true }), false);
+	});
+});
+
+// Revisión 2026-12-31: con la subida a Cloudinary desactivada, las fotos que ya estén ahí se siguen pudiendo borrar si
+// hay credenciales; si no, deletePhoto devuelve false (y lo registra) y la limpieza guarda con qué encontrarlas.
+describe('fotos que ya están en Cloudinary', () => {
+	test('referenciaFoto: public_id de Cloudinary o nombre del archivo local (sin datos personales)', async () => {
+		const { referenciaFoto } = await import('../src/modules/alumnos/fotos.service.js');
+		assert.equal(referenciaFoto('https://res.cloudinary.com/c/image/upload/v12/tbc_aqr/alumnos/abc.jpg'), 'cloudinary:tbc_aqr/alumnos/abc');
+		assert.equal(referenciaFoto('http://localhost:3000/uploads/alumnos/uuid-1.jpg'), 'uploads/alumnos/uuid-1.jpg');
+		assert.equal(referenciaFoto('https://otro.sitio/x.jpg'), 'desconocida');
+	});
+	test('sin credenciales, una foto de Cloudinary no se borra y deletePhoto devuelve false', async () => {
+		assert.equal(await deletePhoto('https://res.cloudinary.com/c/image/upload/v12/tbc_aqr/alumnos/abc.jpg'), false);
 	});
 });

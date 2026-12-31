@@ -86,7 +86,10 @@ export const env = {
 	jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
 	corsOrigins: split(process.env.ALLOWED_ORIGINS, 'http://localhost:5173'),
 	trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+	// Opcional y desactivado: las fotos van a ./uploads del servidor (México, dentro del respaldo diario).
+	// Solo se usa con FOTOS_CLOUDINARY=true y las tres credenciales (las fotos saldrían de México y del respaldo).
 	cloudinary: {
+		enabled: /^true$/i.test(process.env.FOTOS_CLOUDINARY ?? ''),
 		cloudName: process.env.CLOUDINARY_CLOUD_NAME,
 		apiKey: process.env.CLOUDINARY_API_KEY,
 		apiSecret: process.env.CLOUDINARY_API_SECRET,

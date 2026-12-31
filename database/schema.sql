@@ -7,6 +7,9 @@
 --  Incluye database/migraciones/2026-12-22_grupos.sql.
 --  Incluye database/migraciones/2026-12-22_portal_alumno.sql.
 --  Incluye database/migraciones/2026-12-23_escuela_y_cuentas.sql.
+--  Incluye database/migraciones/2026-12-30_semestres.sql.
+--  Incluye database/migraciones/2026-12-31_conservacion.sql.
+--  Incluye database/migraciones/2026-12-31_inscripciones.sql.
 --  Crea la BD desde cero:  mysql -u root -p < database/schema.sql
 --  Después crea la primera directora:  npm run crear-admin -- "Nombre" correo   (pide la contraseña)
 --  Y ajusta el horario real con PUT /api/horarios/semana (viene lunes a viernes 13:00-18:00).
@@ -86,6 +89,7 @@ CREATE TABLE `alumnos` (
   `qr_token` varchar(100) NOT NULL,
   `activo` tinyint(1) NOT NULL DEFAULT '1',
   `baja_en` datetime DEFAULT NULL,
+  `motivo_baja` enum('baja','egreso') DEFAULT NULL,
   `creado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `actualizado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -212,10 +216,16 @@ CREATE TABLE `padres` (
 CREATE TABLE `ciclos` (
   `id` int NOT NULL AUTO_INCREMENT,
   `nombre` varchar(60) NOT NULL,
+  `fecha_inicio` date NOT NULL,
+  `fecha_fin` date NOT NULL,
+  `estado` enum('actual','proximo','terminado') NOT NULL DEFAULT 'proximo',
+  `actual_unico` tinyint GENERATED ALWAYS AS (if((`estado` = _utf8mb4'actual'),1,NULL)) STORED,
   `creado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `actualizado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_ciclos_nombre` (`nombre`)
+  UNIQUE KEY `uq_ciclos_nombre` (`nombre`),
+  UNIQUE KEY `uq_ciclos_actual` (`actual_unico`),
+  CONSTRAINT `chk_ciclos_fechas` CHECK ((`fecha_fin` > `fecha_inicio`))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TABLE `periodos` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -239,17 +249,34 @@ CREATE TABLE `materias` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_materias_nombre` (`nombre`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-CREATE TABLE `materia_grupos` (
+CREATE TABLE `ciclo_materias` (
+  `id_ciclo` int NOT NULL,
   `id_materia` int NOT NULL,
   `id_grupo` int NOT NULL,
-  `grado` varchar(20) NOT NULL,
   `creado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id_materia`,`grado`),
-  UNIQUE KEY `uq_materia_grupos_grupo` (`id_materia`,`id_grupo`),
-  KEY `idx_materia_grupos_grado` (`grado`),
-  KEY `fk_materia_grupos_grupo` (`id_grupo`),
-  CONSTRAINT `fk_materia_grupos_grupo` FOREIGN KEY (`id_grupo`) REFERENCES `grupos` (`id`),
-  CONSTRAINT `fk_materia_grupos_materia` FOREIGN KEY (`id_materia`) REFERENCES `materias` (`id`)
+  PRIMARY KEY (`id_ciclo`,`id_materia`,`id_grupo`),
+  KEY `idx_ciclo_materias_materia` (`id_materia`),
+  KEY `idx_ciclo_materias_grupo` (`id_grupo`),
+  CONSTRAINT `fk_ciclo_materias_ciclo` FOREIGN KEY (`id_ciclo`) REFERENCES `ciclos` (`id`),
+  CONSTRAINT `fk_ciclo_materias_grupo` FOREIGN KEY (`id_grupo`) REFERENCES `grupos` (`id`),
+  CONSTRAINT `fk_ciclo_materias_materia` FOREIGN KEY (`id_materia`) REFERENCES `materias` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+-- En qué grupo estuvo cada alumno en cada semestre (2026-12-31). Boletas, reportes, captura y el portal de un
+-- semestre usan ESTE grupo, no el de hoy (alumnos.id_grupo cambia al promover). sp_sincronizar_inscripciones la
+-- mantiene en el semestre actual y los próximos: sigue al grupo de hoy hasta que el alumno tiene calificaciones en
+-- ese semestre; desde ahí queda fija. Los terminados no cambian. Se borra con el alumno (limpieza de datos).
+CREATE TABLE `inscripciones` (
+  `id_alumno` int NOT NULL,
+  `id_ciclo` int NOT NULL,
+  `id_grupo` int NOT NULL,
+  `creado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `actualizado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id_alumno`,`id_ciclo`),
+  KEY `idx_inscripciones_ciclo_grupo` (`id_ciclo`,`id_grupo`),
+  KEY `fk_inscripciones_grupo` (`id_grupo`),
+  CONSTRAINT `fk_inscripciones_alumno` FOREIGN KEY (`id_alumno`) REFERENCES `alumnos` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_inscripciones_ciclo` FOREIGN KEY (`id_ciclo`) REFERENCES `ciclos` (`id`),
+  CONSTRAINT `fk_inscripciones_grupo` FOREIGN KEY (`id_grupo`) REFERENCES `grupos` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TABLE `calificaciones` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -377,6 +404,9 @@ BEGIN
         grado = IF(p_id_grupo IS NULL, grado, v_grupo),
         foto_url = COALESCE(p_foto_url, foto_url)
     WHERE id = p_id;
+    -- Cambiarle el grupo es una corrección: también cambia su grupo del semestre actual (aunque ya tenga
+    -- calificaciones). Sin cambio de grupo solo se completa lo que falte.
+    CALL sp_inscribir_alumnos(JSON_ARRAY(p_id), NOT (p_id_grupo <=> v_actual));
 END ;;
 DELIMITER ;
 DELIMITER ;;
@@ -516,6 +546,7 @@ CREATE PROCEDURE `sp_crear_alumno`(
 )
 BEGIN
     DECLARE v_grupo VARCHAR(20) DEFAULT NULL;
+    DECLARE v_id INT;
     IF p_id_grupo IS NOT NULL THEN
         SELECT nombre INTO v_grupo FROM grupos WHERE id = p_id_grupo AND activo = TRUE;
         IF v_grupo IS NULL THEN
@@ -526,8 +557,10 @@ BEGIN
     -- grado: copia del nombre del grupo (compatibilidad; se quitará en una migración posterior).
     INSERT INTO alumnos (nombre, id_grupo, grado, foto_url, qr_token)
     VALUES (p_nombre, p_id_grupo, v_grupo, p_foto_url, p_qr_token);
+    SET v_id = LAST_INSERT_ID();
+    CALL sp_inscribir_alumnos(JSON_ARRAY(v_id), FALSE);
 
-    SELECT LAST_INSERT_ID() AS id_alumno;
+    SELECT v_id AS id_alumno;
 END ;;
 DELIMITER ;
 DELIMITER ;;
@@ -637,8 +670,10 @@ BEGIN
     SELECT g.id, g.grado, g.nombre, g.activo, g.creado_en,
            (SELECT COUNT(*) FROM alumnos a WHERE a.id_grupo = g.id AND a.activo = TRUE) AS total_alumnos,
            (SELECT GROUP_CONCAT(m.nombre ORDER BY m.nombre SEPARATOR ', ')
-              FROM materia_grupos mg JOIN materias m ON m.id = mg.id_materia
-             WHERE mg.id_grupo = g.id AND m.activo = TRUE) AS materias
+              FROM ciclo_materias cm
+              JOIN ciclos c ON c.id = cm.id_ciclo AND c.estado = 'actual'
+              JOIN materias m ON m.id = cm.id_materia
+             WHERE cm.id_grupo = g.id AND m.activo = TRUE) AS materias
     FROM grupos g
     ORDER BY g.grado;
 END ;;
@@ -669,9 +704,8 @@ BEGIN
     END IF;
     START TRANSACTION;
     UPDATE grupos SET grado = p_grado WHERE id = p_id;
-    -- Copias del nombre (compatibilidad): siguen al grupo.
+    -- Copia del nombre (compatibilidad): sigue al grupo.
     UPDATE alumnos a JOIN grupos g ON g.id = a.id_grupo SET a.grado = g.nombre WHERE g.id = p_id;
-    UPDATE materia_grupos mg JOIN grupos g ON g.id = mg.id_grupo SET mg.grado = g.nombre WHERE g.id = p_id;
     COMMIT;
 END ;;
 DELIMITER ;
@@ -690,15 +724,22 @@ BEGIN
     FROM alumnos a WHERE a.id_grupo = p_id
     ORDER BY a.activo DESC, a.nombre;
     SELECT m.id, m.nombre, m.activo
-    FROM materia_grupos mg JOIN materias m ON m.id = mg.id_materia
-    WHERE mg.id_grupo = p_id
+    FROM ciclo_materias cm
+    JOIN ciclos c ON c.id = cm.id_ciclo AND c.estado = 'actual'
+    JOIN materias m ON m.id = cm.id_materia
+    WHERE cm.id_grupo = p_id
     ORDER BY m.nombre;
 END ;;
 DELIMITER ;
 DELIMITER ;;
-CREATE PROCEDURE `sp_mover_alumnos`(IN p_alumnos JSON, IN p_id_grupo INT)
+-- p_promocion: FALSE = mover (corrección: también cambia su grupo del semestre actual aunque ya tenga
+-- calificaciones); TRUE = promover (cambio de semestre: quien ya tiene calificaciones en el semestre actual
+-- conserva ese grupo ahí). Devuelve movidos y conservan_grupo (los que siguen en otro grupo en el actual).
+CREATE PROCEDURE `sp_mover_alumnos`(IN p_alumnos JSON, IN p_id_grupo INT, IN p_promocion BOOLEAN)
 BEGIN
     DECLARE v_grupo VARCHAR(20) DEFAULT NULL;
+    DECLARE v_movidos INT;
+    DECLARE v_conservan INT;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
@@ -716,7 +757,14 @@ BEGIN
     UPDATE alumnos a
     JOIN JSON_TABLE(p_alumnos, '$[*]' COLUMNS (id INT PATH '$' ERROR ON ERROR)) AS j ON j.id = a.id
     SET a.id_grupo = p_id_grupo, a.grado = v_grupo;
-    SELECT ROW_COUNT() AS movidos;
+    SET v_movidos = ROW_COUNT();
+    CALL sp_inscribir_alumnos(p_alumnos, NOT p_promocion);
+    SELECT COUNT(*) INTO v_conservan
+    FROM JSON_TABLE(p_alumnos, '$[*]' COLUMNS (id INT PATH '$' ERROR ON ERROR)) AS j
+    JOIN inscripciones i ON i.id_alumno = j.id
+    JOIN ciclos c ON c.id = i.id_ciclo AND c.estado = 'actual'
+    WHERE i.id_grupo <> p_id_grupo;
+    SELECT v_movidos AS movidos, v_conservan AS conservan_grupo;
     COMMIT;
 END ;;
 DELIMITER ;
@@ -740,7 +788,7 @@ DELIMITER ;
 DELIMITER ;;
 CREATE PROCEDURE `sp_listar_alumnos`()
 BEGIN
-    SELECT a.id, a.nombre, a.id_grupo, a.grado, a.foto_url, a.activo, a.baja_en,
+    SELECT a.id, a.nombre, a.id_grupo, a.grado, a.foto_url, a.activo, a.baja_en, a.motivo_baja,
            COUNT(t.id_padre) AS total_tutores,
            CAST(COALESCE(SUM(p.telegram_vinculado), 0) AS UNSIGNED) AS tutores_con_telegram,
            GROUP_CONCAT(p.nombre ORDER BY p.nombre SEPARATOR ', ') AS tutores
@@ -1019,77 +1067,105 @@ DELIMITER ;
 
 -- ---------- Calificaciones ----------
 DELIMITER ;;
-CREATE PROCEDURE `sp_listar_materias`()
+-- Catálogo de materias; sus grupos en el semestre p_id_ciclo (NULL = ninguno) y en qué semestres y
+-- grupos se ha usado cada una.
+CREATE PROCEDURE `sp_listar_materias`(IN p_id_ciclo INT)
 BEGIN
-    SELECT id, nombre, activo FROM materias ORDER BY nombre;
-    SELECT mg.id_materia, mg.id_grupo, g.nombre AS grado
-    FROM materia_grupos mg JOIN grupos g ON g.id = mg.id_grupo
+    SELECT m.id, m.nombre, m.activo,
+           EXISTS (SELECT 1 FROM calificaciones k WHERE k.id_materia = m.id) AS con_calificaciones
+    FROM materias m ORDER BY m.nombre;
+    SELECT cm.id_materia, cm.id_grupo, g.nombre AS grado
+    FROM ciclo_materias cm JOIN grupos g ON g.id = cm.id_grupo
+    WHERE cm.id_ciclo = p_id_ciclo
     ORDER BY g.grado;
+    SELECT cm.id_materia, c.id AS id_ciclo, c.nombre AS semestre, GROUP_CONCAT(g.nombre ORDER BY g.grado SEPARATOR ', ') AS grupos
+    FROM ciclo_materias cm JOIN ciclos c ON c.id = cm.id_ciclo JOIN grupos g ON g.id = cm.id_grupo
+    GROUP BY cm.id_materia, c.id, c.nombre, c.fecha_inicio
+    ORDER BY c.fecha_inicio DESC, c.id DESC;
 END ;;
 DELIMITER ;
 DELIMITER ;;
--- p_id NULL crea la materia; si no, la edita. p_activo NULL conserva el valor actual.
--- p_grupos: arreglo JSON de textos (["1°A","1°B"]) que reemplaza los grupos; NULL los conserva.
--- Devuelve id_materia NULL si p_id no existe.
+-- p_id NULL crea la materia; si no, la edita. NULL conserva el nombre o el estado. Devuelve id_materia
+-- NULL si p_id no existe. Los grupos se asignan por semestre (sp_guardar_asignaciones).
 CREATE PROCEDURE `sp_guardar_materia`(
     IN p_id INT,
     IN p_nombre VARCHAR(100),
-    IN p_activo BOOLEAN,
-    IN p_grupos JSON
+    IN p_activo BOOLEAN
 )
 BEGIN
     DECLARE v_id INT DEFAULT p_id;
-
-    DECLARE EXIT HANDLER FOR SQLEXCEPTION
-    BEGIN
-        ROLLBACK;
-        RESIGNAL;
-    END;
-
-    START TRANSACTION;
-
     IF v_id IS NULL THEN
         INSERT INTO materias (nombre) VALUES (p_nombre);
         SET v_id = LAST_INSERT_ID();
-    ELSEIF NOT EXISTS (SELECT 1 FROM materias WHERE id = v_id FOR UPDATE) THEN
+    ELSEIF NOT EXISTS (SELECT 1 FROM materias WHERE id = v_id) THEN
         SET v_id = NULL;
     ELSE
-        UPDATE materias
-        SET nombre = COALESCE(p_nombre, nombre),
-            activo = COALESCE(p_activo, activo)
-        WHERE id = v_id;
+        UPDATE materias SET nombre = COALESCE(p_nombre, nombre), activo = COALESCE(p_activo, activo) WHERE id = v_id;
     END IF;
-
-    IF v_id IS NOT NULL AND p_grupos IS NOT NULL THEN
-        -- p_grupos: [id_grupo, ...] de grupos activos (o que la materia ya tenía, aunque se hayan
-        -- desactivado); uno que no exista o un desactivado nuevo cancela todo.
-        IF EXISTS (SELECT 1 FROM JSON_TABLE(p_grupos, '$[*]' COLUMNS (id_grupo INT PATH '$' ERROR ON ERROR)) AS j
-                   LEFT JOIN grupos g ON g.id = j.id_grupo
-                     AND (g.activo = TRUE OR EXISTS (SELECT 1 FROM materia_grupos mg WHERE mg.id_materia = v_id AND mg.id_grupo = g.id))
-                   WHERE g.id IS NULL) THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Un grupo elegido no existe o está desactivado';
-        END IF;
-        DELETE FROM materia_grupos WHERE id_materia = v_id;
-        INSERT IGNORE INTO materia_grupos (id_materia, id_grupo, grado)
-        SELECT v_id, g.id, g.nombre
-        FROM JSON_TABLE(p_grupos, '$[*]' COLUMNS (id_grupo INT PATH '$' ERROR ON ERROR)) AS j
-        JOIN grupos g ON g.id = j.id_grupo;
-    END IF;
-
-    COMMIT;
     SELECT v_id AS id_materia;
 END ;;
 DELIMITER ;
 DELIMITER ;;
+-- Semestres, del más reciente al más antiguo, y sus parciales.
 CREATE PROCEDURE `sp_listar_ciclos`()
 BEGIN
-    SELECT id, nombre, creado_en FROM ciclos ORDER BY creado_en DESC, id DESC;
+    SELECT id, nombre, DATE_FORMAT(fecha_inicio, '%Y-%m-%d') AS fecha_inicio, DATE_FORMAT(fecha_fin, '%Y-%m-%d') AS fecha_fin,
+           estado, creado_en
+    FROM ciclos ORDER BY fecha_inicio DESC, id DESC;
     SELECT id, id_ciclo, numero, nombre, abierto FROM periodos ORDER BY id_ciclo, numero;
 END ;;
 DELIMITER ;
 DELIMITER ;;
--- Crea el ciclo con sus 3 parciales, abiertos.
-CREATE PROCEDURE `sp_crear_ciclo`(IN p_nombre VARCHAR(60))
+-- Inscribe a estos alumnos (activos y con grupo) en el semestre actual y los próximos con su grupo de hoy.
+-- Si ya estaban inscritos: en los próximos siempre se actualiza; en el actual, solo si no tienen calificaciones
+-- ahí o si p_corregir_actual (cambio de grupo explícito: editar al alumno o mover). Solo bloquea sus filas.
+CREATE PROCEDURE `sp_inscribir_alumnos`(IN p_alumnos JSON, IN p_corregir_actual BOOLEAN)
+BEGIN
+    INSERT INTO inscripciones (id_alumno, id_ciclo, id_grupo)
+    SELECT * FROM (
+        SELECT a.id AS n_alumno, c.id AS n_ciclo, a.id_grupo AS n_grupo
+        FROM JSON_TABLE(p_alumnos, '$[*]' COLUMNS (id INT PATH '$' ERROR ON ERROR)) AS j
+        JOIN alumnos a ON a.id = j.id
+        JOIN ciclos c ON c.estado IN ('actual', 'proximo')
+        WHERE a.activo = TRUE AND a.id_grupo IS NOT NULL
+    ) AS n
+    ON DUPLICATE KEY UPDATE id_grupo = IF(
+        p_corregir_actual
+            OR NOT EXISTS (SELECT 1 FROM calificaciones k JOIN periodos p ON p.id = k.id_periodo
+                           WHERE k.id_alumno = n.n_alumno AND p.id_ciclo = n.n_ciclo),
+        n.n_grupo, inscripciones.id_grupo);
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Inscribe a los alumnos activos con grupo en el semestre actual y en los próximos, con su grupo de hoy.
+-- Si ya estaba inscrito, su grupo se actualiza solo mientras no tenga calificaciones en ese semestre (después
+-- queda fijo: el grupo de un semestre es en el que se le calificó). No toca los terminados ni a los de baja.
+-- La llaman los SP que crean o cambian semestres (para un alumno: sp_inscribir_alumnos); se puede llamar las veces que sea.
+CREATE PROCEDURE `sp_sincronizar_inscripciones`()
+BEGIN
+    INSERT INTO inscripciones (id_alumno, id_ciclo, id_grupo)
+    SELECT * FROM (
+        SELECT a.id AS n_alumno, c.id AS n_ciclo, a.id_grupo AS n_grupo
+        FROM alumnos a JOIN ciclos c ON c.estado IN ('actual', 'proximo')
+        WHERE a.activo = TRUE AND a.id_grupo IS NOT NULL
+    ) AS n
+    ON DUPLICATE KEY UPDATE id_grupo = IF(
+        EXISTS (SELECT 1 FROM calificaciones k JOIN periodos p ON p.id = k.id_periodo
+                WHERE k.id_alumno = n.n_alumno AND p.id_ciclo = n.n_ciclo),
+        inscripciones.id_grupo, n.n_grupo);
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Crea un semestre con sus 3 parciales abiertos. p_copiar_de: semestre del que se copian las materias
+-- activas asignadas a grupos activos (NULL = vacío). p_actual: queda como actual y el anterior pasa a
+-- terminado (en la misma transacción); si no, queda como próximo.
+CREATE PROCEDURE `sp_crear_semestre`(
+    IN p_nombre VARCHAR(60),
+    IN p_inicio DATE,
+    IN p_fin DATE,
+    IN p_copiar_de INT,
+    IN p_actual BOOLEAN
+)
 BEGIN
     DECLARE v_id INT;
 
@@ -1099,14 +1175,186 @@ BEGIN
         RESIGNAL;
     END;
 
+    IF p_fin <= p_inicio THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La fecha de fin debe ser posterior a la de inicio';
+    END IF;
+    IF p_copiar_de IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ciclos WHERE id = p_copiar_de) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El semestre del que se copian las materias no existe';
+    END IF;
+
     START TRANSACTION;
-    INSERT INTO ciclos (nombre) VALUES (p_nombre);
+    IF p_actual THEN
+        UPDATE ciclos SET estado = 'terminado' WHERE estado = 'actual';
+    END IF;
+    INSERT INTO ciclos (nombre, fecha_inicio, fecha_fin, estado)
+    VALUES (p_nombre, p_inicio, p_fin, IF(p_actual, 'actual', 'proximo'));
     SET v_id = LAST_INSERT_ID();
     INSERT INTO periodos (id_ciclo, numero, nombre) VALUES
         (v_id, 1, 'Parcial 1'), (v_id, 2, 'Parcial 2'), (v_id, 3, 'Parcial 3');
+    IF p_copiar_de IS NOT NULL THEN
+        INSERT INTO ciclo_materias (id_ciclo, id_materia, id_grupo)
+        SELECT v_id, cm.id_materia, cm.id_grupo
+        FROM ciclo_materias cm
+        JOIN materias m ON m.id = cm.id_materia AND m.activo = TRUE
+        JOIN grupos g ON g.id = cm.id_grupo AND g.activo = TRUE
+        WHERE cm.id_ciclo = p_copiar_de;
+    END IF;
+    CALL sp_sincronizar_inscripciones();
     COMMIT;
 
     SELECT v_id AS id_ciclo;
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Edita nombre, fechas o estado (NULL conserva el valor). Marcarlo actual pasa el anterior a terminado.
+-- Devuelve id_ciclo NULL si no existe.
+CREATE PROCEDURE `sp_guardar_semestre`(
+    IN p_id INT,
+    IN p_nombre VARCHAR(60),
+    IN p_inicio DATE,
+    IN p_fin DATE,
+    IN p_estado VARCHAR(10)
+)
+BEGIN
+    DECLARE v_id INT DEFAULT NULL;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+    SELECT id INTO v_id FROM ciclos WHERE id = p_id FOR UPDATE;
+    IF v_id IS NOT NULL THEN
+        IF COALESCE(p_fin, (SELECT fecha_fin FROM ciclos WHERE id = v_id)) <= COALESCE(p_inicio, (SELECT fecha_inicio FROM ciclos WHERE id = v_id)) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La fecha de fin debe ser posterior a la de inicio';
+        END IF;
+        IF p_estado = 'actual' THEN
+            UPDATE ciclos SET estado = 'terminado' WHERE estado = 'actual' AND id <> v_id;
+        END IF;
+        UPDATE ciclos
+        SET nombre = COALESCE(p_nombre, nombre),
+            fecha_inicio = COALESCE(p_inicio, fecha_inicio),
+            fecha_fin = COALESCE(p_fin, fecha_fin),
+            estado = COALESCE(p_estado, estado)
+        WHERE id = v_id;
+        CALL sp_sincronizar_inscripciones();
+    END IF;
+    COMMIT;
+    SELECT v_id AS id_ciclo;
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Semestres que ve un alumno en su portal: el actual y los terminados en los que tiene calificaciones
+-- (nunca los próximos), del más reciente al más antiguo, y sus parciales.
+CREATE PROCEDURE `sp_semestres_alumno`(IN p_id_alumno INT)
+BEGIN
+    SELECT c.id, c.nombre, c.estado
+    FROM ciclos c
+    WHERE c.estado = 'actual'
+       OR (c.estado = 'terminado' AND EXISTS (SELECT 1 FROM calificaciones k JOIN periodos p ON p.id = k.id_periodo
+                                              WHERE p.id_ciclo = c.id AND k.id_alumno = p_id_alumno))
+    ORDER BY c.fecha_inicio DESC, c.id DESC;
+    SELECT id, id_ciclo, numero, nombre, abierto FROM periodos ORDER BY id_ciclo, numero;
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Varias materias a la vez. p_nombres: ["Física", "Química"] (ya recortados y sin vacíos). Crea solo las
+-- que no existen (la comparación no distingue mayúsculas ni acentos, igual que el índice único) y
+-- devuelve cada nombre pedido con su id y si se creó ahora.
+CREATE PROCEDURE `sp_crear_materias`(IN p_nombres JSON)
+BEGIN
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        DROP TEMPORARY TABLE IF EXISTS tmp_materias;
+        RESIGNAL;
+    END;
+
+    DROP TEMPORARY TABLE IF EXISTS tmp_materias;
+    CREATE TEMPORARY TABLE tmp_materias (
+        nombre VARCHAR(100) NOT NULL,
+        existia BOOLEAN NOT NULL DEFAULT FALSE,
+        UNIQUE KEY (nombre)
+    ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+    START TRANSACTION;
+    INSERT IGNORE INTO tmp_materias (nombre)
+    SELECT j.nombre FROM JSON_TABLE(p_nombres, '$[*]' COLUMNS (nombre VARCHAR(100) PATH '$' ERROR ON ERROR)) AS j;
+    UPDATE tmp_materias t JOIN materias m ON m.nombre = t.nombre SET t.existia = TRUE;
+    INSERT INTO materias (nombre) SELECT nombre FROM tmp_materias WHERE existia = FALSE;
+    COMMIT;
+
+    SELECT m.id, m.nombre, NOT t.existia AS creada
+    FROM tmp_materias t JOIN materias m ON m.nombre = t.nombre
+    ORDER BY m.nombre;
+    DROP TEMPORARY TABLE tmp_materias;
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Borra una materia sin calificaciones (y sus asignaciones). resultado: borrada | con_calificaciones | no_existe.
+CREATE PROCEDURE `sp_borrar_materia`(IN p_id INT)
+BEGIN
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+    START TRANSACTION;
+    IF NOT EXISTS (SELECT 1 FROM materias WHERE id = p_id FOR UPDATE) THEN
+        COMMIT;
+        SELECT 'no_existe' AS resultado;
+    ELSEIF EXISTS (SELECT 1 FROM calificaciones WHERE id_materia = p_id)
+        OR EXISTS (SELECT 1 FROM calificaciones_historial WHERE id_materia = p_id) THEN
+        COMMIT;
+        SELECT 'con_calificaciones' AS resultado;
+    ELSE
+        DELETE FROM ciclo_materias WHERE id_materia = p_id;
+        DELETE FROM materias WHERE id = p_id;
+        COMMIT;
+        SELECT 'borrada' AS resultado;
+    END IF;
+END ;;
+DELIMITER ;
+DELIMITER ;;
+-- Reemplaza qué materias se imparten a qué grupos en un semestre. p_datos: [{"id_materia":1,"id_grupo":2}, ...].
+-- Grupos: activos o que ya estaban asignados en ese semestre. Devuelve cuántas asignaciones quedaron
+-- (o NULL si el semestre no existe).
+CREATE PROCEDURE `sp_guardar_asignaciones`(IN p_id_ciclo INT, IN p_datos JSON)
+BEGIN
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        DROP TEMPORARY TABLE IF EXISTS tmp_asignaciones;
+        RESIGNAL;
+    END;
+
+    IF NOT EXISTS (SELECT 1 FROM ciclos WHERE id = p_id_ciclo) THEN
+        SELECT NULL AS asignaciones;
+    ELSE
+        DROP TEMPORARY TABLE IF EXISTS tmp_asignaciones;
+        CREATE TEMPORARY TABLE tmp_asignaciones (id_materia INT NOT NULL, id_grupo INT NOT NULL, PRIMARY KEY (id_materia, id_grupo));
+        INSERT IGNORE INTO tmp_asignaciones (id_materia, id_grupo)
+        SELECT j.id_materia, j.id_grupo FROM JSON_TABLE(p_datos, '$[*]' COLUMNS (
+            id_materia INT PATH '$.id_materia' ERROR ON EMPTY ERROR ON ERROR,
+            id_grupo INT PATH '$.id_grupo' ERROR ON EMPTY ERROR ON ERROR
+        )) AS j;
+        IF EXISTS (SELECT 1 FROM tmp_asignaciones t LEFT JOIN materias m ON m.id = t.id_materia WHERE m.id IS NULL) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Una materia elegida no existe';
+        END IF;
+        IF EXISTS (SELECT 1 FROM tmp_asignaciones t LEFT JOIN grupos g ON g.id = t.id_grupo
+                     AND (g.activo = TRUE OR EXISTS (SELECT 1 FROM ciclo_materias cm WHERE cm.id_ciclo = p_id_ciclo AND cm.id_grupo = g.id))
+                   WHERE g.id IS NULL) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Un grupo elegido no existe o está desactivado';
+        END IF;
+        START TRANSACTION;
+        DELETE FROM ciclo_materias WHERE id_ciclo = p_id_ciclo;
+        INSERT INTO ciclo_materias (id_ciclo, id_materia, id_grupo) SELECT p_id_ciclo, id_materia, id_grupo FROM tmp_asignaciones;
+        COMMIT;
+        SELECT COUNT(*) AS asignaciones FROM tmp_asignaciones;
+        DROP TEMPORARY TABLE tmp_asignaciones;
+    END IF;
 END ;;
 DELIMITER ;
 DELIMITER ;;
@@ -1114,36 +1362,42 @@ DELIMITER ;;
 CREATE PROCEDURE `sp_cambiar_estado_periodo`(IN p_id INT, IN p_abierto BOOLEAN)
 BEGIN
     UPDATE periodos SET abierto = p_abierto WHERE id = p_id;
-    SELECT p.id, p.id_ciclo, p.numero, p.nombre, p.abierto, c.nombre AS ciclo
+    SELECT p.id, p.id_ciclo, p.numero, p.nombre, p.abierto, c.nombre AS semestre
     FROM periodos p JOIN ciclos c ON c.id = p.id_ciclo
     WHERE p.id = p_id;
 END ;;
 DELIMITER ;
 DELIMITER ;;
--- Tabla de captura de un grupo en un parcial: periodo, alumnos activos del grupo, materias activas
--- asignadas al grupo y las calificaciones ya capturadas. Sin filas en el primero = no existe el periodo.
+-- Tabla de captura de un grupo en un parcial: grupo, periodo, alumnos activos inscritos en ese grupo en el
+-- semestre del parcial (inscripciones), materias activas
+-- asignadas al grupo EN EL SEMESTRE del parcial y las calificaciones ya capturadas.
 CREATE PROCEDURE `sp_captura_calificaciones`(IN p_id_grupo INT, IN p_id_periodo INT)
 BEGIN
     SELECT id, nombre, activo FROM grupos WHERE id = p_id_grupo;
 
-    SELECT p.id, p.id_ciclo, p.numero, p.nombre, p.abierto, c.nombre AS ciclo
+    SELECT p.id, p.id_ciclo, p.numero, p.nombre, p.abierto, c.nombre AS semestre
     FROM periodos p JOIN ciclos c ON c.id = p.id_ciclo
     WHERE p.id = p_id_periodo;
 
     SELECT a.id, a.nombre
     FROM alumnos a
-    WHERE a.activo = TRUE AND a.id_grupo = p_id_grupo
+    JOIN periodos p ON p.id = p_id_periodo
+    JOIN inscripciones i ON i.id_alumno = a.id AND i.id_ciclo = p.id_ciclo AND i.id_grupo = p_id_grupo
+    WHERE a.activo = TRUE
     ORDER BY a.nombre, a.id;
 
     SELECT m.id, m.nombre
     FROM materias m
-    JOIN materia_grupos g ON g.id_materia = m.id AND g.id_grupo = p_id_grupo
+    JOIN ciclo_materias cm ON cm.id_materia = m.id AND cm.id_grupo = p_id_grupo
+    JOIN periodos p ON p.id = p_id_periodo AND p.id_ciclo = cm.id_ciclo
     WHERE m.activo = TRUE
     ORDER BY m.nombre;
 
     SELECT k.id_alumno, k.id_materia, k.calificacion
     FROM calificaciones k
-    JOIN alumnos a ON a.id = k.id_alumno AND a.activo = TRUE AND a.id_grupo = p_id_grupo
+    JOIN periodos p ON p.id = k.id_periodo
+    JOIN alumnos a ON a.id = k.id_alumno AND a.activo = TRUE
+    JOIN inscripciones i ON i.id_alumno = a.id AND i.id_ciclo = p.id_ciclo AND i.id_grupo = p_id_grupo
     WHERE k.id_periodo = p_id_periodo;
 END ;;
 DELIMITER ;
@@ -1159,6 +1413,7 @@ CREATE PROCEDURE `sp_guardar_calificaciones`(
 )
 BEGIN
     DECLARE v_abierto BOOLEAN;
+    DECLARE v_id_ciclo INT;
     DECLARE v_filas INT;
     DECLARE v_distintas INT;
     DECLARE v_cambios INT;
@@ -1180,7 +1435,7 @@ BEGIN
 
     START TRANSACTION;
 
-    SELECT abierto INTO v_abierto FROM periodos WHERE id = p_id_periodo FOR UPDATE;
+    SELECT abierto, id_ciclo INTO v_abierto, v_id_ciclo FROM periodos WHERE id = p_id_periodo FOR UPDATE;
     IF v_abierto IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Periodo no encontrado';
     END IF;
@@ -1213,10 +1468,16 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Hay alumnos inexistentes o dados de baja en la captura';
     END IF;
     IF EXISTS (SELECT 1 FROM tmp_calificaciones t
-               JOIN alumnos a ON a.id = t.id_alumno
-               WHERE NOT EXISTS (SELECT 1 FROM materia_grupos g JOIN materias m ON m.id = g.id_materia
-                                 WHERE g.id_materia = t.id_materia AND g.id_grupo = a.id_grupo AND m.activo = TRUE)) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Hay materias que no corresponden al grupo del alumno';
+               LEFT JOIN inscripciones i ON i.id_alumno = t.id_alumno AND i.id_ciclo = v_id_ciclo
+               WHERE i.id_alumno IS NULL) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Hay alumnos que no están inscritos en un grupo en este semestre; recarga la captura';
+    END IF;
+    IF EXISTS (SELECT 1 FROM tmp_calificaciones t
+               LEFT JOIN inscripciones i ON i.id_alumno = t.id_alumno AND i.id_ciclo = v_id_ciclo
+               WHERE NOT EXISTS (SELECT 1 FROM ciclo_materias cm JOIN materias m ON m.id = cm.id_materia
+                                 WHERE cm.id_ciclo = v_id_ciclo AND cm.id_materia = t.id_materia
+                                   AND cm.id_grupo = i.id_grupo AND m.activo = TRUE)) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Hay materias que no corresponden al grupo del alumno en este semestre';
     END IF;
 
     UPDATE tmp_calificaciones t
@@ -1246,16 +1507,20 @@ BEGIN
 END ;;
 DELIMITER ;
 DELIMITER ;;
--- Boleta de un alumno en un ciclo: alumno, ciclo y por materia P1, P2 y P3 (la suma y el estado los
--- calcula el backend). Materias: las activas de su grupo y cualquiera en la que ya tenga calificaciones.
--- Sin filas en el primero = no existe el alumno; en el segundo = no existe el ciclo.
+-- Boleta de un alumno en un semestre: alumno, semestre y por materia P1, P2 y P3 (la suma y el estado
+-- los calcula el backend). Materias: las activas asignadas a su grupo en ese semestre y cualquiera en la
+-- que ya tenga calificaciones. Sin filas en el primero = no existe el alumno; en el segundo, el semestre.
 CREATE PROCEDURE `sp_boleta_calificaciones`(IN p_id_alumno INT, IN p_id_ciclo INT)
 BEGIN
-    DECLARE v_id_grupo INT;
-    SELECT id_grupo INTO v_id_grupo FROM alumnos WHERE id = p_id_alumno;
+    DECLARE v_id_grupo INT DEFAULT NULL;
+    -- El grupo de ESE semestre (inscripciones); sin inscripción, solo las materias con calificaciones.
+    SELECT id_grupo INTO v_id_grupo FROM inscripciones WHERE id_alumno = p_id_alumno AND id_ciclo = p_id_ciclo;
 
-    SELECT id, nombre, grado, activo FROM alumnos WHERE id = p_id_alumno;
-    SELECT id, nombre FROM ciclos WHERE id = p_id_ciclo;
+    -- grado: el grupo de ESE semestre; NULL si no estuvo inscrito (nunca el de hoy).
+    SELECT a.id, a.nombre, g.nombre AS grado, a.activo, a.foto_url
+    FROM alumnos a LEFT JOIN grupos g ON g.id = v_id_grupo
+    WHERE a.id = p_id_alumno;
+    SELECT id, nombre, estado FROM ciclos WHERE id = p_id_ciclo;
 
     SELECT m.id, m.nombre,
            MAX(IF(p.numero = 1, k.calificacion, NULL)) AS p1,
@@ -1266,39 +1531,42 @@ BEGIN
     LEFT JOIN calificaciones k ON k.id_materia = m.id AND k.id_periodo = p.id AND k.id_alumno = p_id_alumno
     GROUP BY m.id, m.nombre
     HAVING COUNT(k.id) > 0
-        OR MAX(m.activo) = TRUE AND EXISTS (SELECT 1 FROM materia_grupos g WHERE g.id_materia = m.id AND g.id_grupo = v_id_grupo)
+        OR MAX(m.activo) = TRUE AND EXISTS (SELECT 1 FROM ciclo_materias cm
+                                            WHERE cm.id_ciclo = p_id_ciclo AND cm.id_materia = m.id AND cm.id_grupo = v_id_grupo)
     ORDER BY m.nombre;
 END ;;
 DELIMITER ;
 DELIMITER ;;
--- Reporte de un grupo en un ciclo: ciclo, alumnos activos del grupo, materias (activas del grupo o
--- con calificaciones de esos alumnos en el ciclo) y cada calificación con su número de parcial.
+-- Reporte de un grupo en un semestre: semestre, grupo, alumnos inscritos en ese grupo en ESE semestre
+-- (activos, y dados de baja con calificaciones en el semestre; incluye a los que ya se promovieron), materias (activas asignadas al grupo en el semestre o con calificaciones
+-- de esos alumnos) y cada calificación con su número de parcial.
 CREATE PROCEDURE `sp_reporte_calificaciones`(IN p_id_grupo INT, IN p_id_ciclo INT)
 BEGIN
-    SELECT id, nombre FROM ciclos WHERE id = p_id_ciclo;
+    SELECT id, nombre, estado FROM ciclos WHERE id = p_id_ciclo;
     SELECT id, nombre, activo FROM grupos WHERE id = p_id_grupo;
 
-    SELECT a.id, a.nombre, a.grado, a.activo
+    SELECT a.id, a.nombre, a.grado, a.activo, a.foto_url
     FROM alumnos a
-    WHERE a.id_grupo = p_id_grupo
-      AND (a.activo = TRUE OR EXISTS (SELECT 1 FROM calificaciones k
+    JOIN inscripciones i ON i.id_alumno = a.id AND i.id_ciclo = p_id_ciclo AND i.id_grupo = p_id_grupo
+    WHERE (a.activo = TRUE OR EXISTS (SELECT 1 FROM calificaciones k
                                       JOIN periodos p ON p.id = k.id_periodo AND p.id_ciclo = p_id_ciclo
                                       WHERE k.id_alumno = a.id))
     ORDER BY a.nombre, a.id;
 
     SELECT m.id, m.nombre
     FROM materias m
-    WHERE (m.activo = TRUE AND EXISTS (SELECT 1 FROM materia_grupos g WHERE g.id_materia = m.id AND g.id_grupo = p_id_grupo))
+    WHERE (m.activo = TRUE AND EXISTS (SELECT 1 FROM ciclo_materias cm
+                                       WHERE cm.id_ciclo = p_id_ciclo AND cm.id_materia = m.id AND cm.id_grupo = p_id_grupo))
        OR EXISTS (SELECT 1 FROM calificaciones k
                   JOIN periodos p ON p.id = k.id_periodo AND p.id_ciclo = p_id_ciclo
-                  JOIN alumnos a ON a.id = k.id_alumno AND a.id_grupo = p_id_grupo
+                  JOIN inscripciones i ON i.id_alumno = k.id_alumno AND i.id_ciclo = p_id_ciclo AND i.id_grupo = p_id_grupo
                   WHERE k.id_materia = m.id)
     ORDER BY m.nombre;
 
     SELECT k.id_alumno, k.id_materia, p.numero, k.calificacion
     FROM calificaciones k
     JOIN periodos p ON p.id = k.id_periodo AND p.id_ciclo = p_id_ciclo
-    JOIN alumnos a ON a.id = k.id_alumno AND a.id_grupo = p_id_grupo;
+    JOIN inscripciones i ON i.id_alumno = k.id_alumno AND i.id_ciclo = p_id_ciclo AND i.id_grupo = p_id_grupo;
 END ;;
 DELIMITER ;
 DELIMITER ;;
@@ -1308,7 +1576,7 @@ CREATE PROCEDURE `sp_historial_calificaciones`(IN p_id_alumno INT)
 BEGIN
     SELECT id, nombre, grado FROM alumnos WHERE id = p_id_alumno;
 
-    SELECT h.id, m.nombre AS materia, c.nombre AS ciclo, p.nombre AS periodo,
+    SELECT h.id, m.nombre AS materia, c.nombre AS semestre, p.nombre AS periodo,
            h.valor_anterior, h.valor_nuevo, ad.nombre AS cambiado_por, h.cambiado_en
     FROM calificaciones_historial h
     JOIN materias m ON m.id = h.id_materia
