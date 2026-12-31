@@ -7,7 +7,7 @@ import { PARCIALES, SUMA_APROBATORIA } from './calificaciones.service.js';
 // Nombre de la escuela (tabla escuela). Cada generador llama antes a EscuelaService.datos().
 const escuela = () => EscuelaService.actual().nombre;
 
-// Reporte de calificaciones de un grupo en un ciclo: hoja carta horizontal, una fila por alumno y una
+// Reporte de calificaciones de un grupo en un semestre: hoja carta horizontal, una fila por alumno y una
 // columna por materia con la suma de sus parciales. Mismos colores y pie que el de asistencias.
 const PAGE_W = 792;
 const PAGE_H = 612;
@@ -40,7 +40,7 @@ const drawHeader = (doc, report) => {
 	doc.font('Helvetica-Bold').fontSize(13).fillColor(C.primary).text(escuela(), MARGIN_X, TOP, { width: CONTENT_W, align: 'center' });
 	doc.font('Helvetica-Bold').fontSize(17).fillColor(C.text).text('Reporte de calificaciones', { width: CONTENT_W, align: 'center' });
 	doc.moveDown(0.3);
-	const datos = [['Grupo', report.grado], ['Ciclo', report.ciclo.nombre], ['Fecha de generación', generatedText(report.generado)]];
+	const datos = [['Grupo', report.grado], ['Semestre', report.semestre.nombre], ['Fecha de generación', generatedText(report.generado)]];
 	const y0 = doc.y;
 	doc.rect(MARGIN_X, y0, CONTENT_W, datos.length * 14 + 8).lineWidth(0.6).strokeColor(C.line).stroke();
 	datos.forEach(([label, value], i) => {
@@ -136,7 +136,7 @@ const construir = (report, { firmante } = {}) => new Promise((resolve, reject) =
 		layout: 'landscape',
 		margins: { top: TOP, left: MARGIN_X, right: MARGIN_X, bottom: PAGE_H - FOOTER_TOP },
 		bufferPages: true,
-		info: { Title: `Calificaciones ${report.grado} - ${report.ciclo.nombre}`, Author: escuela() },
+		info: { Title: `Calificaciones ${report.grado} - ${report.semestre.nombre}`, Author: escuela() },
 	});
 	const chunks = [];
 	doc.on('data', chunk => chunks.push(chunk));

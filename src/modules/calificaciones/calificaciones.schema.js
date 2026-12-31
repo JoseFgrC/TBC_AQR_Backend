@@ -1,20 +1,17 @@
-import { booleanField, intField, objectSchema, stringField } from '../../middlewares/validate.middlewares.js';
+import { booleanField, dateField, enumField, intField, objectSchema, stringField } from '../../middlewares/validate.middlewares.js';
 
 // Un grupo entero (40 alumnos x 12 materias = 480 celdas) cabe en un lote.
 export const MAX_LOTE = 1000;
-export const MAX_GRUPOS = 100;
+// Materias que se pegan de una vez y asignaciones de una cuadrícula (100 materias x 6 grupos).
+export const MAX_MATERIAS_LOTE = 50;
+export const MAX_ASIGNACIONES = 600;
+export const ESTADOS_SEMESTRE = ['actual', 'proximo', 'terminado'];
+// Filtros de Boletas (y de sus descargas).
+export const FILTROS_BOLETAS = ['todos', 'reprobadas', 'pendientes', 'aprobado'];
 
 // 0 a 10 con un decimal como máximo (8.5 sí; 8.75 no). null = borrar la calificación.
 export const isCalificacion = value => typeof value === 'number' && Number.isFinite(value)
 	&& value >= 0 && value <= 10 && Math.abs(value * 10 - Math.round(value * 10)) < 1e-9;
-
-const gruposField = (value, errors) => {
-	if (value == null) return;
-	if (!Array.isArray(value)) return errors.push({ field: 'grupos', message: 'Debe ser una lista' });
-	if (value.length > MAX_GRUPOS) return errors.push({ field: 'grupos', message: `Máximo ${MAX_GRUPOS} grupos` });
-	// ids de grupos del catálogo (activos; el SP lo comprueba).
-	value.forEach((id, index) => intField(`grupos[${index}]`)(id, errors));
-};
 
 const calificacionesField = (value, errors) => {
 	if (!Array.isArray(value) || !value.length) return errors.push({ field: 'calificaciones', message: 'Debe ser una lista con al menos una calificación' });
@@ -34,19 +31,50 @@ const calificacionesField = (value, errors) => {
 	});
 };
 
-export const createMateriaSchema = objectSchema({
-	nombre: stringField('nombre', { max: 100 }),
-	grupos: gruposField,
+const nombresField = (value, errors) => {
+	if (!Array.isArray(value) || !value.length) return errors.push({ field: 'nombres', message: 'Escribe al menos una materia' });
+	if (value.length > MAX_MATERIAS_LOTE) return errors.push({ field: 'nombres', message: `Máximo ${MAX_MATERIAS_LOTE} materias a la vez` });
+	value.forEach((nombre, index) => stringField(`nombres[${index}]`, { max: 100 })(nombre, errors));
+};
+
+const asignacionesField = (value, errors) => {
+	if (!Array.isArray(value)) return errors.push({ field: 'asignaciones', message: 'Debe ser una lista' });
+	if (value.length > MAX_ASIGNACIONES) return errors.push({ field: 'asignaciones', message: `Máximo ${MAX_ASIGNACIONES} asignaciones` });
+	value.forEach((item, index) => {
+		intField(`asignaciones[${index}].id_materia`)(item?.id_materia, errors);
+		intField(`asignaciones[${index}].id_grupo`)(item?.id_grupo, errors);
+	});
+};
+
+// En la query llega como texto: "true" o "false".
+const queryBoolField = name => (value, errors) => {
+	if (value != null && value !== '' && !['true', 'false'].includes(value)) errors.push({ field: name, message: 'Debe ser true o false' });
+};
+
+export const semestreSchema = objectSchema({
+	nombre: stringField('nombre', { max: 60 }),
+	fecha_inicio: dateField('fecha_inicio', { required: true }),
+	fecha_fin: dateField('fecha_fin', { required: true }),
+	copiar_de: intField('copiar_de', { required: false }),
+	actual: booleanField('actual', { required: false }),
 });
 
+export const updateSemestreSchema = objectSchema({
+	nombre: stringField('nombre', { required: false, max: 60 }),
+	fecha_inicio: dateField('fecha_inicio'),
+	fecha_fin: dateField('fecha_fin'),
+	estado: enumField('estado', ESTADOS_SEMESTRE, { required: false }),
+});
+
+export const periodoSchema = objectSchema({ abierto: booleanField('abierto') });
+
+export const materiasQuerySchema = objectSchema({ id_semestre: intField('id_semestre', { required: false }) });
+export const materiasLoteSchema = objectSchema({ nombres: nombresField });
 export const updateMateriaSchema = objectSchema({
 	nombre: stringField('nombre', { required: false, max: 100 }),
 	activo: booleanField('activo', { required: false }),
-	grupos: gruposField,
 });
-
-export const cicloSchema = objectSchema({ nombre: stringField('nombre', { max: 60 }) });
-export const periodoSchema = objectSchema({ abierto: booleanField('abierto') });
+export const asignacionesSchema = objectSchema({ asignaciones: asignacionesField });
 
 export const capturaSchema = objectSchema({
 	id_grupo: intField('id_grupo'),
@@ -58,9 +86,12 @@ export const loteSchema = objectSchema({
 	calificaciones: calificacionesField,
 });
 
-export const boletaSchema = objectSchema({ id_ciclo: intField('id_ciclo') });
+export const boletaSchema = objectSchema({ id_semestre: intField('id_semestre') });
 export const historialSchema = objectSchema({ id_alumno: intField('id_alumno') });
 export const reporteSchema = objectSchema({
 	id_grupo: intField('id_grupo'),
-	id_ciclo: intField('id_ciclo'),
+	id_semestre: intField('id_semestre'),
+	estado: enumField('estado', FILTROS_BOLETAS, { required: false }),
+	q: stringField('q', { required: false, max: 100 }),
+	bajas: queryBoolField('bajas'),
 });

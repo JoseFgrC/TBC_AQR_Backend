@@ -1,4 +1,4 @@
-import { booleanField, intField, objectSchema, stringField } from '../../middlewares/validate.middlewares.js';
+import { booleanField, enumField, intField, objectSchema, stringField } from '../../middlewares/validate.middlewares.js';
 
 const parentescoField = name => stringField(name, { required: false, max: 30 });
 
@@ -24,10 +24,15 @@ const nombreOpcional = (value, errors) => {
 	if (value !== undefined) stringField('nombre', { max: 150 })(value, errors);
 };
 
+// motivo_baja al dar de baja: 'baja' (por defecto) o 'egreso' (terminó el 6° semestre). Los dos siguen los mismos
+// plazos de conservación (limpieza.service.js).
+export const MOTIVOS_BAJA = ['baja', 'egreso'];
+
 export const updateAlumnoSchema = objectSchema({
 	nombre: nombreOpcional,
 	id_grupo: intField('id_grupo', { required: false }),
 	activo: booleanField('activo', { required: false }),
+	motivo_baja: enumField('motivo_baja', MOTIVOS_BAJA, { required: false }),
 });
 
 export const tutorSchema = objectSchema({

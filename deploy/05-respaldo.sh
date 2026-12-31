@@ -3,7 +3,8 @@
 #
 #   Uso (como ubuntu, SIN sudo):
 #     ~/TBC_AQR_Backend/deploy/05-respaldo.sh                     hace un respaldo ahora
-#     ~/TBC_AQR_Backend/deploy/05-respaldo.sh --instalar-cron     además lo programa diario a las 23:30
+#     ~/TBC_AQR_Backend/deploy/05-respaldo.sh --instalar-cron     además lo programa diario a las 23:30 y la
+#                                                                 limpieza de datos (limpieza-datos.sh) cada día a las 4:00
 #     ~/TBC_AQR_Backend/deploy/05-respaldo.sh --etiqueta antes-de-actualizar   (lo usa actualizar.sh)
 #
 # Qué hace:
@@ -40,7 +41,13 @@ done
 DIAS_A_GUARDAR=14
 # Una marca por escuela al final de su línea: la primera conserva la de siempre; otra instancia usa la suya.
 # La entrada anterior se quita solo si la línea TERMINA en su marca (escuela2 no borra la de escuela20).
-if [[ $INSTANCIA == aqr ]]; then MARCA_CRON="# tbc-aqr-respaldo"; else MARCA_CRON="# tbc-respaldo-$INSTANCIA"; fi
+if [[ $INSTANCIA == aqr ]]; then
+	MARCA_CRON="# tbc-aqr-respaldo"
+	MARCA_LIMPIEZA="# tbc-aqr-limpieza"
+else
+	MARCA_CRON="# tbc-respaldo-$INSTANCIA"
+	MARCA_LIMPIEZA="# tbc-limpieza-$INSTANCIA"
+fi
 umask 077
 mkdir -p "$RESPALDOS_DIR"
 chmod 700 "$RESPALDOS_DIR"
@@ -48,15 +55,20 @@ chmod 700 "$RESPALDOS_DIR"
 # ---------------------------------------------------------------------------
 if [[ $INSTALAR_CRON == 1 ]]; then
 	paso "Programando el respaldo diario (cron, 23:30 hora de la VM: $(date +%Z))"
-	LINEA="30 23 * * * $DEPLOY_DIR/05-respaldo.sh >> $RESPALDOS_DIR/respaldo.log 2>&1 $MARCA_CRON"
-	ACTUAL="$(crontab -l 2>/dev/null || true)"
-	if grep -qxF "$LINEA" <<<"$ACTUAL"; then
-		ok "La entrada de cron ya existe; no se duplica."
-	else
-		# Quita cualquier versión anterior de esta entrada (por la marca) y agrega la actual.
-		{ awk -v marca=" $MARCA_CRON" 'length($0) < length(marca) || substr($0, length($0) - length(marca) + 1) != marca' <<<"$ACTUAL"; printf '%s\n' "$LINEA"; } | grep -v '^$' | crontab -
-		ok "Agregada:  $LINEA"
-	fi
+	# Respaldo diario y limpieza de datos diaria (4:00; respalda antes de borrar, y sin nada vencido no borra nada).
+	instalar_linea() {
+		local linea=$1 marca=$2 actual
+		actual="$(crontab -l 2>/dev/null || true)"
+		if grep -qxF "$linea" <<<"$actual"; then
+			ok "Ya existe: $linea"
+		else
+			# Quita cualquier versión anterior de esta entrada (por la marca) y agrega la actual.
+			{ awk -v marca=" $marca" 'length($0) < length(marca) || substr($0, length($0) - length(marca) + 1) != marca' <<<"$actual"; printf '%s\n' "$linea"; } | grep -v '^$' | crontab -
+			ok "Agregada:  $linea"
+		fi
+	}
+	instalar_linea "30 23 * * * $DEPLOY_DIR/05-respaldo.sh >> $RESPALDOS_DIR/respaldo.log 2>&1 $MARCA_CRON" "$MARCA_CRON"
+	instalar_linea "0 4 * * * $DEPLOY_DIR/limpieza-datos.sh >> $RESPALDOS_DIR/limpieza.log 2>&1 $MARCA_LIMPIEZA" "$MARCA_LIMPIEZA"
 	info "crontab actual:"
 	crontab -l | sed 's/^/      /'
 fi

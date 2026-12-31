@@ -67,8 +67,14 @@ export default class AlumnosService {
 		// sp_actualizar_alumno sobrescribe nombre y grupo, así que se completan con los valores actuales.
 		// La foto va en NULL: el SP conserva la actual (COALESCE); solo cambia con POST /:id/foto (M1).
 		await db.query('CALL sp_actualizar_alumno(?, ?, ?, ?)', [id, data.nombre ?? current.nombre, data.id_grupo ?? current.id_grupo, null]);
-		// baja_en: fecha de la baja (los reportes conservan sus registros hasta ese día); se borra al reactivar.
-		if (data.activo != null) await db.query('UPDATE alumnos SET activo = ?, baja_en = IF(?, NULL, COALESCE(baja_en, NOW())) WHERE id = ?', [data.activo, data.activo, id]);
+		// baja_en: fecha de la baja (los reportes conservan sus registros hasta ese día; de ahí cuentan los plazos de
+		// conservación). motivo_baja: 'baja' o 'egreso'. Los dos se borran al reactivar.
+		if (data.activo != null) {
+			await db.query('UPDATE alumnos SET activo = ?, baja_en = IF(?, NULL, COALESCE(baja_en, NOW())), motivo_baja = ? WHERE id = ?',
+				[data.activo, data.activo, data.activo ? null : (data.motivo_baja ?? 'baja'), id]);
+			// Al reactivarlo se inscribe en el semestre actual y los próximos con su grupo (inscripciones).
+			if (data.activo) await db.query('CALL sp_inscribir_alumnos(JSON_ARRAY(?), FALSE)', [id]);
+		}
 		// La baja también quita el acceso al portal y cierra sus sesiones (reactivarlo no lo devuelve solo).
 		if (data.activo === false) await CuentasAlumnoService.desactivarPorBaja(id);
 		return this.findById(id);

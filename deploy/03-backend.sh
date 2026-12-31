@@ -69,6 +69,8 @@ env_set_si_falta SMTP_PORT ''
 env_set_si_falta SMTP_USER ''
 env_set_si_falta SMTP_PASS ''
 env_set_si_falta SMTP_FROM ''
+# Fotos en ./uploads del servidor (México, dentro del respaldo diario). Cloudinary queda desactivado (opcional).
+env_set_si_falta FOTOS_CLOUDINARY false
 # El dominio no es secreto: se actualiza en cada ejecución por si cambió.
 env_set PUBLIC_URL "https://$DOMINIO"
 env_set ALLOWED_ORIGINS "https://$DOMINIO"

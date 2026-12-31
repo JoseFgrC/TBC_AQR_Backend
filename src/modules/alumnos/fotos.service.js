@@ -11,8 +11,18 @@ import { logger } from '../../utils/logger.js';
 export const UPLOADS_DIR = path.resolve(process.env.UPLOADS_DIR || 'uploads');
 const LOCAL_PREFIX = `${env.publicUrl}/uploads/`;
 const CLOUDINARY_FOLDER = 'tbc_aqr/alumnos';
-const useCloudinary = Boolean(env.cloudinary.cloudName && env.cloudinary.apiKey && env.cloudinary.apiSecret);
-if (useCloudinary) {
+// Cloudinary solo con FOTOS_CLOUDINARY=true y las tres credenciales; si no, ./uploads (lo que usa producción).
+const tieneCredenciales = config => Boolean(config.cloudName && config.apiKey && config.apiSecret);
+export const cloudinaryActivo = config => Boolean(config.enabled) && tieneCredenciales(config);
+export const FOTOS_EN_CLOUDINARY = cloudinaryActivo(env.cloudinary);
+// Con credenciales se pueden BORRAR fotos que ya estén en Cloudinary aunque la subida esté desactivada.
+const conCredencialesCloudinary = tieneCredenciales(env.cloudinary);
+if (conCredencialesCloudinary && !FOTOS_EN_CLOUDINARY) {
+	logger.info('Cloudinary desactivado (FOTOS_CLOUDINARY no es true): las fotos nuevas se guardan en ./uploads');
+}
+// Carpeta donde savePhoto deja las fotos locales (la limpieza de datos revisa que exista antes de borrar).
+export const CARPETA_FOTOS = path.join(UPLOADS_DIR, 'alumnos');
+if (conCredencialesCloudinary) {
 	cloudinary.config({ cloud_name: env.cloudinary.cloudName, api_key: env.cloudinary.apiKey, api_secret: env.cloudinary.apiSecret });
 }
 
@@ -61,10 +71,10 @@ const uploadToCloudinary = buffer => new Promise((resolve, reject) => {
 // Guarda una foto YA recodificada (processPhoto) y devuelve su URL pública. Sin Cloudinary, en
 // ./uploads/alumnos con un nombre aleatorio que no revela el alumno ni la fecha.
 export const savePhoto = async jpeg => {
-	if (useCloudinary) return uploadToCloudinary(jpeg);
+	if (FOTOS_EN_CLOUDINARY) return uploadToCloudinary(jpeg);
 	const name = `${crypto.randomUUID()}.jpg`;
-	await fs.mkdir(path.join(UPLOADS_DIR, 'alumnos'), { recursive: true });
-	await fs.writeFile(path.join(UPLOADS_DIR, 'alumnos', name), jpeg, { flag: 'wx' });
+	await fs.mkdir(CARPETA_FOTOS, { recursive: true });
+	await fs.writeFile(path.join(CARPETA_FOTOS, name), jpeg, { flag: 'wx' });
 	return `${LOCAL_PREFIX}alumnos/${name}`;
 };
 
@@ -75,8 +85,18 @@ const cloudinaryPublicId = url => {
 	return match?.[1] ?? null;
 };
 
+// Con qué encontrar una foto a mano si no se pudo borrar (su URL ya no está en la BD): el public_id de
+// Cloudinary o la ruta en uploads/. Son nombres aleatorios, no datos personales (van al log de la limpieza).
+export const referenciaFoto = url => {
+	const publicId = cloudinaryPublicId(String(url));
+	if (publicId) return `cloudinary:${publicId}`;
+	const local = /\/uploads\/(alumnos\/[A-Za-z0-9._-]+)$/.exec(String(url));
+	return local ? `uploads/${local[1]}` : 'desconocida';
+};
+
 // Borra la foto anterior de un alumno (AUDITORIA.md, B18). Nunca lanza: si no se puede, queda
 // huérfana y se registra. Solo borra dentro de UPLOADS_DIR o de nuestra carpeta de Cloudinary.
+// Devuelve true si la foto ya no existe (la borró o ya no estaba) y false si no se pudo o no es nuestra.
 export const deletePhoto = async url => {
 	if (!url || typeof url !== 'string') return false;
 	try {
@@ -85,14 +105,22 @@ export const deletePhoto = async url => {
 			await fs.unlink(local);
 			return true;
 		}
-		const publicId = useCloudinary ? cloudinaryPublicId(url) : null;
+		const publicId = cloudinaryPublicId(url);
 		if (publicId) {
-			await cloudinary.uploader.destroy(publicId);
-			return true;
+			if (!conCredencialesCloudinary) {
+				logger.warn('Foto en Cloudinary sin credenciales para borrarla', publicId);
+				return false;
+			}
+			// destroy no lanza si no la encuentra: { result: 'not found' } también es "ya no existe".
+			const { result } = await cloudinary.uploader.destroy(publicId);
+			if (result === 'ok' || result === 'not found') return true;
+			logger.warn('Cloudinary no borró la foto', `${publicId}: ${result}`);
+			return false;
 		}
 		return false;
 	} catch (error) {
-		if (error.code !== 'ENOENT') logger.warn('No se pudo borrar la foto anterior', error.code ?? error.name);
+		if (error.code === 'ENOENT') return true;
+		logger.warn('No se pudo borrar la foto anterior', error.code ?? error.name);
 		return false;
 	}
 };

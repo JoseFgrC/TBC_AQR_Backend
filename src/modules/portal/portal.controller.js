@@ -25,7 +25,8 @@ export const calificaciones = async (req, res) => success(res, await PortalServi
 export const asistencia = async (req, res) => success(res, await PortalService.asistencia(req.alumno, req.validated), 'Asistencia');
 export const boletaPdf = async (req, res) => {
 	const data = await PortalService.calificaciones(req.alumno, req.validated);
-	sendPdf(res, await generateBoletaPdf(req.alumno, data), `boleta-${limpio(data.ciclo?.nombre) || 'ciclo'}.pdf`);
+	// Encabezado con el grupo de ESE semestre (data.grupo), no el de hoy.
+	sendPdf(res, await generateBoletaPdf({ ...req.alumno, grupo: data.grupo }, data), `boleta-${limpio(data.semestre?.nombre) || 'semestre'}.pdf`);
 };
 
 // ---------- Directora ----------

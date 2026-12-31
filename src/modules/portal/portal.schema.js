@@ -15,7 +15,7 @@ export const passwordSchema = objectSchema({
 	password_actual: stringField('password_actual', { max: 100 }),
 	password_nueva: passwordField('password_nueva'),
 });
-export const calificacionesSchema = objectSchema({ id_ciclo: intField('id_ciclo', { required: false }) });
+export const calificacionesSchema = objectSchema({ id_semestre: intField('id_semestre', { required: false }) });
 export const asistenciaSchema = objectSchema({
 	mes: (value, errors) => {
 		if (value != null && value !== '' && !(typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value))) errors.push({ field: 'mes', message: 'Formato YYYY-MM' });

@@ -31,7 +31,15 @@ Antes, desde la laptop, si el servidor ya existe: `~/Documentos/TBC_AQR_Backend/
 - [ ] Revisa que el `.env` tenga las 6 variables obligatorias (debe decir `6`; no muestra valores):
       `grep -cE '^(JWT_SECRET|DB_USER|DB_PASSWORD|PUBLIC_URL|ALLOWED_ORIGINS|TELEGRAM_BOT_TOKEN)=.+' ~/TBC_AQR_Backend/.env`
       Si dice menos, haz primero el paso 3.
-- [ ] `~/TBC_AQR_Backend/deploy/actualizar.sh` (respalda, aplica las 5 migraciones pendientes en orden y reinicia).
+- [ ] `~/TBC_AQR_Backend/deploy/actualizar.sh` (respalda y aplica en orden las migraciones pendientes: las 5 de diciembre,
+      `2026-12-30_semestres.sql`, `2026-12-31_conservacion.sql` y `2026-12-31_inscripciones.sql`; las registra en
+      `schema_migraciones` y reinicia).
+- [ ] Revisa la migración de semestres (solo conteos; deben ser iguales a los de antes en el respaldo):
+      `sudo mysql TBC_AQR -e "SELECT nombre, estado, fecha_inicio, fecha_fin FROM ciclos; SELECT COUNT(*) FROM calificaciones; SELECT COUNT(*) FROM calificaciones_historial"`
+      El más reciente queda como Actual y con las fechas del semestre en que se creó: ajústalas en *Calificaciones › Semestres*.
+- [ ] Revisa las inscripciones (grupo de cada alumno por semestre; los dos números deben dar `0`):
+      `sudo mysql TBC_AQR -e "SELECT COUNT(*) sin_inscripcion FROM (SELECT DISTINCT k.id_alumno, p.id_ciclo FROM calificaciones k JOIN periodos p ON p.id = k.id_periodo) d LEFT JOIN inscripciones i USING (id_alumno, id_ciclo) WHERE i.id_alumno IS NULL; SELECT COUNT(*) activos_sin_actual FROM alumnos a JOIN ciclos c ON c.estado = 'actual' LEFT JOIN inscripciones i ON i.id_alumno = a.id AND i.id_ciclo = c.id WHERE a.activo AND a.id_grupo IS NOT NULL AND i.id_alumno IS NULL"`
+- [ ] `~/TBC_AQR_Backend/deploy/05-respaldo.sh --instalar-cron` (agrega la limpieza de datos diaria; no duplica el respaldo).
 - [ ] `~/TBC_AQR_Backend/deploy/04-frontend-nginx.sh <dominio>` (cambió Nginx: `robots.txt`, `X-Robots-Tag` y caché de los íconos).
 
 ## 3. Llenar el `.env` del servidor
@@ -63,6 +71,9 @@ chmod 600 .env && cut -d= -f1 .env | tr '\n' ' '; echo
 ```
 
 - [ ] Los nombres que imprime el último comando incluyen las 6 obligatorias y `ALUMNO_QR_SECRET` y `SMTP_*`.
+- [ ] Fotos en el servidor (México, dentro del respaldo), no en Cloudinary: debe decir `0` (no muestra valores):
+      `grep -c '^FOTOS_CLOUDINARY=true' ~/TBC_AQR_Backend/.env`. Cloudinary es opcional y queda desactivado
+      (`03-backend.sh` escribe `FOTOS_CLOUDINARY=false`); activarlo sacaría las fotos de México y del respaldo.
 
 ## 4. Arrancar y comprobar
 
@@ -75,6 +86,8 @@ chmod 600 .env && cut -d= -f1 .env | tr '\n' ' '; echo
 ## 5. Respaldos y monitor
 
 - [ ] Desde la laptop: `~/Documentos/TBC_AQR_Backend/deploy/traer-respaldos.sh ubuntu@<dominio>` (después, cada semana).
+      Debe traer los dos tipos: `aqr-bd-*.sql.gz` (BD) y `aqr-uploads-*.tar.gz` (fotos de alumnos y logo). Después de dar
+      de alta alumnos con foto, revisa que el de fotos no esté vacío: `tar -tzf <aqr-uploads-...tar.gz> | grep -c jpg`.
 - [ ] UptimeRobot (plan gratis): monitor HTTP(s) a `https://<dominio>/api/health` cada 5 min, con aviso a tu correo.
 
 ## 6. Datos en el panel (como directora)
@@ -94,7 +107,9 @@ chmod 600 .env && cut -d= -f1 .env | tr '\n' ' '; echo
 - [ ] Salida anticipada: pregunta y confirma "¿Registrar SALIDA anticipada…?".
 - [ ] Foto de **más de 1 MB** tomada con el celular: se sube y se ve en la credencial.
 - [ ] PDF de un grupo (con "1°" y acentos) se abre bien e imprime a tamaño real.
-- [ ] Calificaciones como alumno: solo se ven los parciales cerrados.
+- [ ] Calificaciones como alumno: solo se ven los parciales cerrados; el selector de semestre abre el actual y los filtros funcionan.
+- [ ] *Calificaciones › Nuevo semestre* (cuando empiece el siguiente): copia las materias, marca el nuevo como Actual y, si los
+      alumnos cambian de grado, usa *Promover grupo* en Grupos antes de capturar.
 - [ ] Instalación en **iPhone** (Safari › Compartir › Agregar a inicio) y **Android** (Chrome › Instalar app):
       borra antes el ícono viejo y vuelve a agregarlo; debe salir el ícono nuevo de la escuela.
 - [ ] Borra o desactiva los alumnos y tutores de prueba y desvincula tu Telegram.
@@ -102,6 +117,11 @@ chmod 600 .env && cut -d= -f1 .env | tr '\n' ' '; echo
 ## 8. Antes de repartir las hojas de acceso
 
 - [ ] Aviso de privacidad completo: llena los `[PENDIENTE: ...]` de `TBC_AQR_Frontend/src/screens/AvisoPrivacidad.jsx`
-      (responsable, domicilio, correo de contacto, región del servidor y tiempo de conservación), súbelo y corre
-      `actualizar.sh`. Se ve en `https://<dominio>/privacidad`.
+      (desde 2026-12-30 solo queda la calle, el municipio y el código postal; confirma también el apellido de la directora y
+      los nombres de las leyes), súbelo y corre `actualizar.sh`. Se ve en `https://<dominio>/privacidad`.
+- [ ] Conservación de datos automática (README, sección 6d): `crontab -l` muestra la línea de `limpieza-datos.sh` (diaria, 4:00)
+      y `~/TBC_AQR_Backend/deploy/limpieza-datos.sh --simular` termina sin error.
+      Cada semana, `grep ERROR ~/respaldos/limpieza.log` debe salir vacío, y `tail -3 ~/respaldos/limpieza.log` debe mostrar
+      la corrida de hoy ("Nada vencido hoy" o "Listo"). Si no aparece, cron no corrió.
+- [ ] Al terminar el semestre, da de baja a los de 6° con el motivo *Terminó el 6° semestre (egresó)*.
 - [ ] Aviso a los padres: qué es el sistema, que los avisos llegan por Telegram, cómo vincularse y el enlace al aviso de privacidad.

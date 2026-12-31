@@ -35,73 +35,106 @@ const nota = value => (value === null ? '—' : value.toFixed(1));
 // ---------- Boleta del alumno (carta vertical) ----------
 const B = { x: 50, top: 46, w: PAGE_W - 100 };
 
-export const generateBoletaPdf = async (alumno, data, { now = new Date() } = {}) => {
-	await EscuelaService.datos();
-	const doc = new PDFDocument({ size: 'LETTER', margins: { top: B.top, left: B.x, right: B.x, bottom: 60 }, bufferPages: true,
-		info: { Title: `Boleta ${data.ciclo?.nombre ?? ''} - ${alumno.nombre}`, Author: escuela() } });
-	return toBuffer(doc, () => {
-		doc.font('Helvetica-Bold').fontSize(13).fillColor(C.primary).text(escuela(), B.x, B.top, { width: B.w, align: 'center' });
-		doc.font('Helvetica-Bold').fontSize(17).fillColor(C.text).text('Boleta de calificaciones', { width: B.w, align: 'center' });
-		doc.moveDown(0.4);
-		const datos = [['Alumno', alumno.nombre], ['Número de alumno', alumno.numero], ['Grupo', alumno.grupo ?? 'Sin grupo'],
-			['Ciclo', data.ciclo?.nombre ?? '—'], ['Fecha de generación', generatedText(now)]];
-		const y0 = doc.y;
-		doc.rect(B.x, y0, B.w, datos.length * 15 + 8).lineWidth(0.6).strokeColor(C.line).stroke();
-		datos.forEach(([label, value], i) => {
-			const y = y0 + 6 + i * 15;
-			doc.font('Helvetica-Bold').fontSize(9).fillColor(C.muted).text(`${label}:`, B.x + 10, y, { width: 120, lineBreak: false });
-			doc.font('Helvetica').fontSize(10).fillColor(C.text).text(fit(doc, value, B.w - 140), B.x + 130, y, { width: B.w - 140, lineBreak: false });
-		});
-		doc.y = y0 + datos.length * 15 + 16;
+// origen 'portal': solo los parciales cerrados ("En captura" los abiertos). 'panel' (la directora): todo lo
+// capturado; los parciales abiertos llevan * porque todavía pueden cambiar.
+const drawBoleta = (doc, alumno, data, now, origen) => {
+	const panel = origen === 'panel';
+	doc.font('Helvetica-Bold').fontSize(13).fillColor(C.primary).text(escuela(), B.x, B.top, { width: B.w, align: 'center' });
+	doc.font('Helvetica-Bold').fontSize(17).fillColor(C.text).text('Boleta de calificaciones', { width: B.w, align: 'center' });
+	doc.moveDown(0.4);
+	const datos = [['Alumno', alumno.nombre], ...(alumno.numero ? [['Número de alumno', alumno.numero]] : []),
+		['Grupo', alumno.grupo ?? 'Sin grupo'], ['Semestre', data.semestre?.nombre ?? '—'], ['Fecha de generación', generatedText(now)]];
+	const y0 = doc.y;
+	doc.rect(B.x, y0, B.w, datos.length * 15 + 8).lineWidth(0.6).strokeColor(C.line).stroke();
+	datos.forEach(([label, value], i) => {
+		const y = y0 + 6 + i * 15;
+		doc.font('Helvetica-Bold').fontSize(9).fillColor(C.muted).text(`${label}:`, B.x + 10, y, { width: 120, lineBreak: false });
+		doc.font('Helvetica').fontSize(10).fillColor(C.text).text(fit(doc, value, B.w - 140), B.x + 130, y, { width: B.w - 140, lineBreak: false });
+	});
+	doc.y = y0 + datos.length * 15 + 16;
 
-		const cols = [
-			{ label: 'Materia', width: B.w - 4 * 54 - 90, value: m => m.nombre },
-			...data.parciales.map((p, i) => ({ label: `P${p.numero}`, width: 54, align: 'center', value: m => (p.cerrado ? nota(m.parciales[i]) : 'En captura') })),
-			{ label: 'Suma', width: 54, align: 'center', value: m => nota(m.suma) },
-			{ label: 'Estado', width: 90, align: 'center', value: m => m.estado },
-		];
-		let y = doc.y;
-		doc.rect(B.x, y, B.w, 22).fill(C.head);
-		let x = B.x;
-		doc.font('Helvetica-Bold').fontSize(9).fillColor(C.text);
-		for (const col of cols) { doc.text(col.label, x + 4, y + 7, { width: col.width - 8, align: col.align || 'left', lineBreak: false }); x += col.width; }
-		y += 22;
-		if (!data.materias.length) {
-			doc.font('Helvetica-Oblique').fontSize(10).fillColor(C.muted).text('Aún no hay materias con calificaciones en este ciclo.', B.x + 4, y + 8);
-			y += 28;
+	const valorParcial = (p, i) => m => (p.cerrado || panel ? nota(m.parciales[i]) : 'En captura');
+	const cols = [
+		{ label: 'Materia', width: B.w - 4 * 54 - 90, value: m => m.nombre },
+		...data.parciales.map((p, i) => ({ label: `P${p.numero}${panel && !p.cerrado ? '*' : ''}`, width: 54, align: 'center', value: valorParcial(p, i) })),
+		{ label: 'Suma', width: 54, align: 'center', value: m => nota(m.suma) },
+		{ label: 'Estado', width: 90, align: 'center', value: m => m.estado },
+	];
+	let y = doc.y;
+	doc.rect(B.x, y, B.w, 22).fill(C.head);
+	let x = B.x;
+	doc.font('Helvetica-Bold').fontSize(9).fillColor(C.text);
+	for (const col of cols) { doc.text(col.label, x + 4, y + 7, { width: col.width - 8, align: col.align || 'left', lineBreak: false }); x += col.width; }
+	y += 22;
+	if (!data.materias.length) {
+		doc.font('Helvetica-Oblique').fontSize(10).fillColor(C.muted).text('Aún no hay materias con calificaciones en este semestre.', B.x + 4, y + 8);
+		y += 28;
+	}
+	data.materias.forEach((materia, index) => {
+		if (y + 20 > PAGE_H - 90) { doc.addPage(); y = B.top; }
+		if (index % 2) doc.rect(B.x, y, B.w, 20).fill(C.zebra);
+		const reprobada = materia.estado === 'Reprobada';
+		if (reprobada) doc.rect(B.x + B.w - 90, y, 90, 20).fill(C.low);
+		x = B.x;
+		for (const col of cols) {
+			const bold = reprobada && col.label === 'Estado';
+			doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(bold ? C.lowText : C.text);
+			doc.text(fit(doc, col.value(materia), col.width - 8), x + 4, y + 6, { width: col.width - 8, align: col.align || 'left', lineBreak: false });
+			x += col.width;
 		}
-		data.materias.forEach((materia, index) => {
-			if (y + 20 > PAGE_H - 90) { doc.addPage(); y = B.top; }
-			if (index % 2) doc.rect(B.x, y, B.w, 20).fill(C.zebra);
-			const reprobada = materia.estado === 'Reprobada';
-			if (reprobada) doc.rect(B.x + B.w - 90, y, 90, 20).fill(C.low);
-			x = B.x;
-			for (const col of cols) {
-				const bold = reprobada && col.label === 'Estado';
-				doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(bold ? C.lowText : C.text);
-				doc.text(fit(doc, col.value(materia), col.width - 8), x + 4, y + 6, { width: col.width - 8, align: col.align || 'left', lineBreak: false });
-				x += col.width;
-			}
-			doc.moveTo(B.x, y + 20).lineTo(B.x + B.w, y + 20).lineWidth(0.4).strokeColor(C.line).stroke();
-			y += 20;
+		doc.moveTo(B.x, y + 20).lineTo(B.x + B.w, y + 20).lineWidth(0.4).strokeColor(C.line).stroke();
+		y += 20;
+	});
+	const r = data.resumen;
+	doc.font('Helvetica-Bold').fontSize(10).fillColor(C.text).text(
+		`Promedio: ${nota(r.promedio)}   ·   Aprobadas: ${r.aprobadas}   ·   Reprobadas: ${r.reprobadas}   ·   Pendientes: ${r.pendientes}`,
+		B.x, y + 12, { width: B.w },
+	);
+	doc.font('Helvetica').fontSize(8).fillColor(C.muted).text(
+		`Cada materia tiene ${PARCIALES} parciales de 0 a 10 y se aprueba con una suma de ${SUMA_APROBATORIA} o más (sin redondear). `
+		+ (panel
+			? '* Parcial abierto: sus calificaciones todavía pueden cambiar. Documento informativo generado desde el panel de la dirección; no sustituye la boleta oficial.'
+			: 'Solo se incluyen los parciales cerrados por la dirección; "En captura": la dirección aún no lo cierra. '
+				+ 'Documento informativo generado desde el portal del alumno; no sustituye la boleta oficial.'),
+		B.x, doc.y + 8, { width: B.w },
+	);
+};
+
+const numerarPaginas = doc => {
+	const { start, count } = doc.bufferedPageRange();
+	for (let i = start; i < start + count; i++) {
+		doc.switchToPage(i);
+		doc.page.margins.bottom = 0;
+		doc.font('Helvetica').fontSize(8).fillColor(C.muted).text(`Página ${i - start + 1} de ${count}`, B.x, PAGE_H - 40, { width: B.w, align: 'right', lineBreak: false });
+	}
+};
+
+const nuevaBoleta = titulo => new PDFDocument({ size: 'LETTER', margins: { top: B.top, left: B.x, right: B.x, bottom: 60 }, bufferPages: true,
+	info: { Title: titulo, Author: escuela() } });
+
+export const generateBoletaPdf = async (alumno, data, { now = new Date(), origen = 'portal' } = {}) => {
+	await EscuelaService.datos();
+	const doc = nuevaBoleta(`Boleta ${data.semestre?.nombre ?? ''} - ${alumno.nombre}`);
+	return toBuffer(doc, () => {
+		drawBoleta(doc, alumno, data, now, origen);
+		numerarPaginas(doc);
+	});
+};
+
+// Varias boletas (una por alumno, cada una en hoja nueva). boletas: [{ alumno, data }].
+export const generateBoletasPdf = async (boletas, { now = new Date(), origen = 'panel' } = {}) => {
+	await EscuelaService.datos();
+	const doc = nuevaBoleta(`Boletas ${boletas[0]?.data.semestre?.nombre ?? ''}`);
+	return toBuffer(doc, () => {
+		if (!boletas.length) {
+			doc.font('Helvetica-Bold').fontSize(13).fillColor(C.primary).text(escuela(), B.x, B.top, { width: B.w, align: 'center' });
+			doc.font('Helvetica').fontSize(11).fillColor(C.muted).text('Ningún alumno cumple con los filtros elegidos.', B.x, B.top + 40, { width: B.w, align: 'center' });
+		}
+		boletas.forEach(({ alumno, data }, i) => {
+			if (i) doc.addPage();
+			drawBoleta(doc, alumno, data, now, origen);
 		});
-		const r = data.resumen;
-		doc.font('Helvetica-Bold').fontSize(10).fillColor(C.text).text(
-			`Promedio: ${nota(r.promedio)}   ·   Aprobadas: ${r.aprobadas}   ·   Reprobadas: ${r.reprobadas}   ·   Pendientes: ${r.pendientes}`,
-			B.x, y + 12, { width: B.w },
-		);
-		doc.font('Helvetica').fontSize(8).fillColor(C.muted).text(
-			`Cada materia tiene ${PARCIALES} parciales de 0 a 10 y se aprueba con una suma de ${SUMA_APROBATORIA} o más (sin redondear). `
-			+ 'Solo se incluyen los parciales cerrados por la dirección; "En captura": la dirección aún no lo cierra. '
-			+ 'Documento informativo generado desde el portal del alumno; no sustituye la boleta oficial.',
-			B.x, doc.y + 8, { width: B.w },
-		);
-		const { start, count } = doc.bufferedPageRange();
-		for (let i = start; i < start + count; i++) {
-			doc.switchToPage(i);
-			doc.page.margins.bottom = 0;
-			doc.font('Helvetica').fontSize(8).fillColor(C.muted).text(`Página ${i - start + 1} de ${count}`, B.x, PAGE_H - 40, { width: B.w, align: 'right', lineBreak: false });
-		}
+		numerarPaginas(doc);
 	});
 };
 

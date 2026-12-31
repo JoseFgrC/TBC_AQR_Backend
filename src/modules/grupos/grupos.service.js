@@ -48,11 +48,14 @@ export default class GruposService {
 		return this.findById(id);
 	}
 
-	// Mueve uno o varios alumnos a un grupo activo (todo o nada).
-	static async mover({ alumnos, id_grupo }) {
+	// Mueve uno o varios alumnos a un grupo activo (todo o nada). promocion: ver sp_mover_alumnos (mover corrige
+	// también su grupo del semestre actual; promover lo conserva si ya tienen calificaciones ahí).
+	// conservan_grupo: cuántos siguen en otro grupo en el semestre actual (el panel lo avisa).
+	static async mover({ alumnos, id_grupo }, { promocion = false } = {}) {
 		const ids = [...new Set(alumnos.map(Number))];
-		const [result] = await db.query('CALL sp_mover_alumnos(?, ?)', [JSON.stringify(ids), id_grupo]);
-		return { movidos: Number(result[0][0].movidos) || 0 };
+		const [result] = await db.query('CALL sp_mover_alumnos(?, ?, ?)', [JSON.stringify(ids), id_grupo, promocion]);
+		const [fila] = result[0];
+		return { movidos: Number(fila.movidos) || 0, conservan_grupo: Number(fila.conservan_grupo) || 0 };
 	}
 
 	// "Promover grupo" (cambio de ciclo): todos los alumnos activos de un grupo pasan a otro.
@@ -61,6 +64,6 @@ export default class GruposService {
 		const { alumnos } = await this.findById(id);
 		const activos = alumnos.filter(alumno => Number(alumno.activo)).map(alumno => alumno.id);
 		if (!activos.length) throw new AppError('El grupo no tiene alumnos activos', 400);
-		return this.mover({ alumnos: activos, id_grupo });
+		return this.mover({ alumnos: activos, id_grupo }, { promocion: true });
 	}
 }
